@@ -64,6 +64,10 @@ SECRETS_MANAGER_CLIENT = boto3.client(
 )
 
 
+# TODO(JOUR-459): Keep token registry uncached for now so token rotations and revocations
+# take effect immediately. Once traffic increases, review CloudWatch latency, Secrets Manager
+# throttling, and transient errors (especially from chatty events like Typing) and consider
+# adding short-lived caching with a short TTL if needed.
 def get_token_registry() -> Dict[str, str]:
     """Retrieve and validate the token-to-principal registry from AWS Secrets Manager."""
     secret_arn = os.environ.get("SECRET_ARN")

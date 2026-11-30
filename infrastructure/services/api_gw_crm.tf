@@ -120,7 +120,7 @@ module "crm_wh_router" {
 # -----------------------------------------------------------------------------
 # DEAD-LETTER QUEUE: WEBHOOK ROUTER
 # -----------------------------------------------------------------------------
-# Dead-lettter queue retains async webhook events if crm_wh_router fails after maximum retries
+# Dead-letter queue retains async webhook events if crm_wh_router fails after maximum retries
 resource "aws_sqs_queue" "crm_wh_router_dlq" {
   name                      = "${var.environment}-crm-wh-router-dlq"
   message_retention_seconds = 604800 # 7 days

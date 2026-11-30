@@ -45,7 +45,10 @@ filterwarnings = [
     "ignore::pydantic.warnings.PydanticDeprecatedSince20:bedrock_agentcore.*"
 ]
 addopts = "--tb=short --import-mode=importlib"
-testpaths = ["app/tests/unit"]
+testpaths = [
+    "app/tests/unit",
+    "infrastructure/scripts/tests"
+]
 log_cli = true
 log_cli_level = "INFO"
 log_cli_format = "%(asctime)s [%(levelname)s] %(message)s"
@@ -53,5 +56,6 @@ log_cli_date_format = "%H:%M:%S"
 pythonpath = [
     ".",
     "app",
-    "app/agentcore/orchestrator"
+    "app/agentcore/orchestrator",
+    "infrastructure/scripts"
 ]

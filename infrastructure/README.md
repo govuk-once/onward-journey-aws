@@ -212,23 +212,23 @@ All others deploy 2 branches so developers can check that the multibranch featur
 
   **Passing targets directly (recommended):**
   ```bash
-  uv run --project app python infrastructure/scripts/rotate_tester_passwords.py tester-1 tester-2
+  uv run python infrastructure/scripts/rotate_tester_passwords.py tester-1 tester-2
   ```
 
   **Using a local targets file:**
   Copy `infrastructure/scripts/password-rotation-targets.example.json` to `infrastructure/scripts/password-rotation-targets.json` (gitignored), list the target branches (e.g. `["tester-1", "tester-2"]`), and run:
   ```bash
-  uv run --project app python infrastructure/scripts/rotate_tester_passwords.py --targets-file infrastructure/scripts/password-rotation-targets.json
+  uv run python infrastructure/scripts/rotate_tester_passwords.py --targets-file infrastructure/scripts/password-rotation-targets.json
   ```
 
   **Recovering from a failed sync (without re-rotating passwords):**
   ```bash
-  uv run --project app python infrastructure/scripts/rotate_tester_passwords.py --sync-only tester-1 tester-2
+  uv run python infrastructure/scripts/rotate_tester_passwords.py --sync-only tester-1 tester-2
   ```
 
-- **Testing the Rotation Script:** Unit tests live in `infrastructure/scripts/tests/` and run locally without AWS credentials or Terraform state:
+- **Testing the Rotation Script:** Unit tests live in `infrastructure/scripts/tests/` and run locally from the repository root without AWS credentials or Terraform state:
   ```bash
-  uv run --project app pytest infrastructure/scripts/tests/
+  uv run pytest infrastructure/scripts/tests
   ```
 ---
 

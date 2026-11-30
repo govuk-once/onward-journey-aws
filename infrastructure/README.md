@@ -97,9 +97,11 @@ All others deploy 2 branches so developers can check that the multibranch featur
 - **Finding Credentials:** To retrieve the plain-text usernames and passwords for each branch, view the `${var.environment}/frontend/tester-credentials` secret in AWS Secrets Manager. URLs can be found in the Amplify section of AWS Console.
 - **Rotating Credentials:** The Amplify branch resource uses `lifecycle { ignore_changes = [basic_auth_credentials] }` to prevent a perpetual Terraform diff caused by the AWS API not returning credentials. To rotate a password, you must force a replacement of the specific branch (e.g., `terraform apply -replace='aws_amplify_branch.testers["1"]'`).
 
-### 9. Content Guru Storm Webhook Registration
+### 9. Content Guru Storm Webhook Registratio & Token Management
 
-`infrastructure/scripts/register_storm_webhook.py` manages the inbound Content Guru Storm Web Chat webhook subscription (`POST`, `GET`, and `DELETE /api/v1/webhooks`). It resolves the target API Gateway endpoint and AWS Secrets Manager secret names directly from Terraform outputs.
+`infrastructure/scripts/register_storm_webhook.py` manages the inbound Content Guru Storm Web Chat webhook subscription (`POST`, `GET`, and `DELETE /api/v1/webhooks`) and its URL query-parameter token in AWS Secrets Manager. It resolves the target API Gateway endpoint and AWS Secrets Manager secret names directly from Terraform outputs.
+
+> **Important:** Do not manually edit the inbound webhook URL token in the AWS Secrets Manager console. Always use `--rotate-token-and-replace-webhook` or `--rotate-token-only` so token format, staging, and cleanup remain consistent.
 
 #### Prerequisites
 
@@ -109,29 +111,35 @@ All others deploy 2 branches so developers can check that the multibranch featur
 
 #### Usage
 
-Run all commands from the repository root (`onward-journey-aws`):
+Run all commands from the repository root (`onward-journey-aws`). An explicit action flag is required:
 
 ```bash
-# Preview resolved configuration and masked webhook URI without calling Storm
+# Preview resolved configuration and masked webhook URI without modifying Secrets Manager or calling Storm
 uv run infrastructure/scripts/register_storm_webhook.py -e <environment> --dry-run
 
-# Register the webhook for the target workspace (or omit -e to use the active Terraform workspace)
-uv run infrastructure/scripts/register_storm_webhook.py -e <environment>
+# Register the webhook for the target workspace using the current token (or omit -e to use the active Terraform workspace)
+uv run infrastructure/scripts/register_storm_webhook.py -e <environment> --register-webhook
 
 # Inspect the currently registered webhook URL (token redacted)
-uv run infrastructure/scripts/register_storm_webhook.py --get
+uv run infrastructure/scripts/register_storm_webhook.py --get-webhook
 
-# Replace an existing webhook subscription (prompts for 'yes' confirmation)
-uv run infrastructure/scripts/register_storm_webhook.py -e <environment> --replace
+# Replace an existing webhook subscription using the current token (prompts for 'yes' confirmation)
+uv run infrastructure/scripts/register_storm_webhook.py -e <environment> --replace-webhook
 
-# Delete the active webhook subscription (prompts for 'yes' confirmation)
-uv run infrastructure/scripts/register_storm_webhook.py --delete
+# Delete the active webhook subscription without replacing it (prompts for 'yes' confirmation)
+uv run infrastructure/scripts/register_storm_webhook.py --delete-webhook
+
+# Rotate the token in Secrets Manager with zero-downtime staging and replace the Storm webhook (prompts for 'yes' confirmation)
+uv run infrastructure/scripts/register_storm_webhook.py -e <environment> --rotate-token-and-replace-webhook
+
+# Emergency revocation: immediately replace the token in Secrets Manager without calling Storm (prompts for 'yes' confirmation)
+uv run infrastructure/scripts/register_storm_webhook.py -e <environment> --rotate-token-only
 ```
 
 #### Running Unit Tests
 
 ```bash
-uv run --project app pytest -c app/pyproject.toml infrastructure/scripts/tests
+PYTHONPATH=. uv run --project app pytest infrastructure/scripts/tests/test_register_storm_webhook.py
 ```
 
 ---

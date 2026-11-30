@@ -31,6 +31,7 @@ BASE_WEBHOOK_URL = "https://api.example.com/ab1/contentguru/webhook"
 SHARED_SECRET_NAME = "shared/crm-creds/dvla-storm-dev"
 TOKEN_SECRET_NAME = "ab1/crm-creds/dvla-storm-inbound-webhook-url-token"
 SAMPLE_TOKEN = "uuid-token-9999"
+ROTATED_TOKEN = "uuid-token-fresh-1234"
 EXPECTED_EVENT_TYPES = ["Message", "InteractionStatus", "Typing"]
 EXIT_SUCCESS = 0
 
@@ -89,22 +90,33 @@ def mock_terraform(mocker):
 
 @pytest.fixture
 def mock_secrets_manager(mocker):
-    """Fake AWS Secrets Manager store keyed by SecretId."""
-    secrets = {
-        SHARED_SECRET_NAME: json.dumps(STORM_CREDENTIALS),
-        TOKEN_SECRET_NAME: json.dumps({SAMPLE_TOKEN: "dvla-storm"}),
-    }
+    """Fake AWS Secrets Manager state keyed by SecretId with write history."""
+    secrets_manager_state = SimpleNamespace(
+        secrets={
+            SHARED_SECRET_NAME: json.dumps(STORM_CREDENTIALS),
+            TOKEN_SECRET_NAME: json.dumps({SAMPLE_TOKEN: "dvla-storm"}),
+        },
+        writes=[],
+    )
 
     def fake_get_secret_value(*, SecretId: str):
-        if SecretId not in secrets:
+        if SecretId not in secrets_manager_state.secrets:
             raise KeyError(f"Unexpected SecretId: {SecretId}")
-        return {"SecretString": secrets[SecretId]}
+        return {"SecretString": secrets_manager_state.secrets[SecretId]}
+
+    def fake_put_secret_value(*, SecretId: str, SecretString: str):
+        if SecretId not in secrets_manager_state.secrets:
+            raise KeyError(f"Unexpected SecretId: {SecretId}")
+        secrets_manager_state.secrets[SecretId] = SecretString
+        secrets_manager_state.writes.append((SecretId, json.loads(SecretString)))
+        return {"Name": SecretId}
 
     secrets_client = mocker.Mock(
-        get_secret_value=mocker.Mock(side_effect=fake_get_secret_value)
+        get_secret_value=mocker.Mock(side_effect=fake_get_secret_value),
+        put_secret_value=mocker.Mock(side_effect=fake_put_secret_value),
     )
     mocker.patch.object(webhook_cli.boto3, "client", return_value=secrets_client)
-    return secrets
+    return secrets_manager_state
 
 
 class FakeStormApi:
@@ -295,7 +307,7 @@ class TestStormHttpEdgeCases:
     @pytest.mark.parametrize(
         ("failure_factory", "expected_match"),
         [
-            (lambda: _mock_http_error(409, b"Conflict"), "--replace"),
+            (lambda: _mock_http_error(409, b"Conflict"), "--replace-webhook"),
             (lambda: _mock_http_error(502, b"Bad Gateway"), "HTTP 502: Bad Gateway"),
             (
                 lambda: urllib.error.URLError("Connection refused"),
@@ -331,16 +343,32 @@ class TestStormHttpEdgeCases:
 
 
 class TestCliWorkflows:
+    def test_no_action_flags_exits_with_error_without_aws_or_http_calls(
+        self, mock_terraform, mock_secrets_manager, mock_storm_api, capsys
+    ):
+        with pytest.raises(SystemExit) as exc_info:
+            main([])
+
+        assert exc_info.value.code == 2
+        captured = capsys.readouterr()
+        assert "--register-webhook" in captured.err
+        assert "--rotate-token-and-replace-webhook" in captured.err
+        mock_terraform.runner.assert_not_called()
+        webhook_cli.boto3.client.assert_not_called()
+        assert mock_storm_api.requests == []
+
     def test_rejects_mutually_exclusive_flags(self):
-        with pytest.raises(SystemExit):
-            main(["--delete", "--replace"])
+        with pytest.raises(SystemExit) as exc_info:
+            main(["--delete-webhook", "--replace-webhook"])
+
+        assert exc_info.value.code == 2
 
     def test_registers_webhook_end_to_end_using_active_workspace(
         self, mock_terraform, mock_secrets_manager, mock_storm_api, caplog
     ):
         caplog.set_level(logging.INFO)
 
-        assert main([]) == 0
+        assert main(["--register-webhook"]) == 0
 
         webhook_cli.boto3.client.assert_called_once_with(
             "secretsmanager", region_name="eu-west-2"
@@ -375,6 +403,8 @@ class TestCliWorkflows:
         assert main(["-e", "ab1", "--dry-run"]) == 0
 
         assert mock_storm_api.requests == []
+        # Verify dry-run never mutates Secrets Manager
+        assert mock_secrets_manager.writes == []
         assert "***REDACTED***" in caplog.text
         assert SAMPLE_TOKEN not in caplog.text
 
@@ -392,7 +422,7 @@ class TestCliWorkflows:
             )
         ]
 
-        assert main(["--get"]) == 0
+        assert main(["--get-webhook"]) == 0
 
         assert [request["method"] for request in mock_storm_api.requests] == ["GET"]
         assert "***REDACTED***" in caplog.text
@@ -423,7 +453,7 @@ class TestCliWorkflows:
             _mock_http_response(mocker, 200, raw_response_bytes)
         ]
 
-        assert main(["--get"]) == 0
+        assert main(["--get-webhook"]) == 0
         assert "***REDACTED***" in caplog.text
         assert SAMPLE_TOKEN not in caplog.text
 
@@ -433,16 +463,22 @@ class TestCliWorkflows:
         caplog.set_level(logging.INFO)
         mock_storm_api.responses = [_mock_http_error(404)]
 
-        assert main(["--get"]) == 0
+        assert main(["--get-webhook"]) == 0
         assert "No webhook is currently registered" in caplog.text
 
     @pytest.mark.parametrize(
         "operator_input", ["no", "y", "", EOFError, KeyboardInterrupt]
     )
     @pytest.mark.parametrize(
-        "cli_arguments", [["--delete"], ["-e", "ab1", "--replace"]]
+        "cli_arguments",
+        [
+            ["--delete-webhook"],
+            ["-e", "ab1", "--replace-webhook"],
+            ["-e", "ab1", "--rotate-token-only"],
+            ["-e", "ab1", "--rotate-token-and-replace-webhook"],
+        ],
     )
-    def test_destructive_modes_abort_without_http_calls_unless_explicit_yes(
+    def test_destructive_modes_abort_without_side_effects_unless_explicit_yes(
         self,
         mocker,
         mock_terraform,
@@ -460,6 +496,8 @@ class TestCliWorkflows:
 
         assert main(cli_arguments) == 1
         assert mock_storm_api.requests == []
+        # Verify cancelled prompts never write to Secrets Manager (especially for --rotate-token-only)
+        assert mock_secrets_manager.writes == []
 
     @pytest.mark.parametrize("delete_outcome_status", [200, 404])
     def test_delete_mode_sends_delete_request_and_exits_cleanly_on_200_or_404(
@@ -481,7 +519,7 @@ class TestCliWorkflows:
             )
         ]
 
-        exit_code = main(["--delete"])
+        exit_code = main(["--delete-webhook"])
 
         assert exit_code == EXIT_SUCCESS
         assert [request["method"] for request in mock_storm_api.requests] == ["DELETE"]
@@ -517,7 +555,9 @@ class TestCliWorkflows:
             _mock_http_response(mocker, 200, b'{"ok": true}'),
         ]
 
-        assert main(["-e", "ab1", "--replace"]) == EXIT_SUCCESS
+        assert main(["-e", "ab1", "--replace-webhook"]) == EXIT_SUCCESS
+        # Verify --replace-webhook reuses the existing token without modifying Secrets Manager
+        assert mock_secrets_manager.writes == []
         assert [request["method"] for request in mock_storm_api.requests] == [
             "DELETE",
             "POST",
@@ -538,3 +578,98 @@ class TestCliWorkflows:
                 "No existing webhook found (HTTP 404); proceeding to register."
                 in caplog.text
             )
+
+    def test_rotate_token_only_overwrites_secret_without_calling_storm(
+        self,
+        mocker,
+        mock_terraform,
+        mock_secrets_manager,
+        mock_storm_api,
+        caplog,
+    ):
+        caplog.set_level(logging.INFO)
+        mocker.patch("builtins.input", return_value="yes")
+        mocker.patch.object(
+            webhook_cli, "generate_webhook_token", return_value=ROTATED_TOKEN
+        )
+
+        assert main(["-e", "ab1", "--rotate-token-only"]) == EXIT_SUCCESS
+
+        assert mock_storm_api.requests == []
+        assert mock_terraform.runner.call_count == 1
+        assert mock_secrets_manager.writes == [
+            (TOKEN_SECRET_NAME, {ROTATED_TOKEN: "dvla-storm"})
+        ]
+        assert ROTATED_TOKEN not in caplog.text
+        assert SAMPLE_TOKEN not in caplog.text
+
+    def test_rotate_token_and_replace_webhook_stages_both_tokens_then_retires_old_tokens(
+        self,
+        mocker,
+        mock_terraform,
+        mock_secrets_manager,
+        mock_storm_api,
+        caplog,
+    ):
+        caplog.set_level(logging.INFO)
+        mocker.patch("builtins.input", return_value="yes")
+        mocker.patch.object(
+            webhook_cli, "generate_webhook_token", return_value=ROTATED_TOKEN
+        )
+        mock_secrets_manager.secrets[TOKEN_SECRET_NAME] = json.dumps(
+            {SAMPLE_TOKEN: "dvla-storm", "stale-token": "dvla-storm"}
+        )
+        mock_storm_api.responses = [
+            _mock_http_response(mocker, 200),
+            _mock_http_response(mocker, 200, b'{"ok": true}'),
+        ]
+
+        assert main(["-e", "ab1", "--rotate-token-and-replace-webhook"]) == EXIT_SUCCESS
+
+        assert mock_secrets_manager.writes == [
+            (
+                TOKEN_SECRET_NAME,
+                {
+                    SAMPLE_TOKEN: "dvla-storm",
+                    "stale-token": "dvla-storm",
+                    ROTATED_TOKEN: "dvla-storm",
+                },
+            ),
+            (TOKEN_SECRET_NAME, {ROTATED_TOKEN: "dvla-storm"}),
+        ]
+        assert [request["method"] for request in mock_storm_api.requests] == [
+            "DELETE",
+            "POST",
+        ]
+        assert mock_storm_api.requests[1]["body"] == {
+            "url": f"{BASE_WEBHOOK_URL}?token={ROTATED_TOKEN}",
+            "eventTypes": EXPECTED_EVENT_TYPES,
+        }
+        assert ROTATED_TOKEN not in caplog.text
+        assert SAMPLE_TOKEN not in caplog.text
+
+    def test_rotate_token_and_replace_webhook_leaves_staged_tokens_intact_if_storm_post_fails(
+        self,
+        mocker,
+        mock_terraform,
+        mock_secrets_manager,
+        mock_storm_api,
+    ):
+        mocker.patch("builtins.input", return_value="yes")
+        mocker.patch.object(
+            webhook_cli, "generate_webhook_token", return_value=ROTATED_TOKEN
+        )
+        mock_storm_api.responses = [
+            _mock_http_response(mocker, 200),
+            _mock_http_error(502, b"Bad Gateway"),
+        ]
+
+        with pytest.raises(StormWebhookError, match="HTTP 502"):
+            main(["-e", "ab1", "--rotate-token-and-replace-webhook"])
+
+        assert mock_secrets_manager.writes == [
+            (
+                TOKEN_SECRET_NAME,
+                {SAMPLE_TOKEN: "dvla-storm", ROTATED_TOKEN: "dvla-storm"},
+            )
+        ]

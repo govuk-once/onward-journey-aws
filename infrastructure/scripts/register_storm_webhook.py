@@ -6,13 +6,13 @@
 #   "botocore[crt]",
 # ]
 # ///
-"""Register, inspect, replace, or delete the inbound Content Guru Storm webhook URL.
+"""Register, inspect, replace, delete, or rotate the inbound Content Guru Storm webhook URL.
 
 Resolves the target workspace's API Gateway webhook URL and Secrets Manager
 names from Terraform outputs, fetches the Storm API credentials and inbound
 webhook URL token from AWS Secrets Manager, combines them into
-``<webhook_url>?token=<token>``, and manages the webhook subscription on the
-Content Guru Storm Web Chat API.
+``<webhook_url>?token=<token>``, and manages the webhook subscription and
+URL token across AWS Secrets Manager and the Content Guru Storm Web Chat API.
 """
 
 import argparse
@@ -27,12 +27,14 @@ from typing import Any, Protocol
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 import boto3
 
 logger = logging.getLogger("register_storm_webhook")
 
 AWS_REGION = "eu-west-2"
+TOKEN_OWNER = "dvla-storm"
 STORM_WEBHOOK_PATH = "/api/v1/webhooks"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,6 +45,10 @@ class StormWebhookError(RuntimeError):
 
 class SecretsManagerClient(Protocol):
     def get_secret_value(self, *, SecretId: str) -> dict[str, Any]: ...
+
+    def put_secret_value(
+        self, *, SecretId: str, SecretString: str
+    ) -> dict[str, Any]: ...
 
 
 def _validate_https_url(raw_url: str, label: str) -> str:
@@ -105,6 +111,25 @@ def resolve_shared_secret_name(
     return secret_name
 
 
+def resolve_token_secret_name(
+    environment: str,
+    services_tf_dir: Path = REPO_ROOT / "infrastructure" / "services",
+) -> str:
+    """Resolve the workspace inbound webhook token secret name from Terraform outputs."""
+    token_secret_name = _run_terraform(
+        services_tf_dir,
+        "output",
+        "-raw",
+        "dvla_storm_inbound_webhook_token_secret_name",
+        workspace=environment,
+    )
+    if not token_secret_name:
+        raise StormWebhookError(
+            "Terraform output 'dvla_storm_inbound_webhook_token_secret_name' returned an empty string"
+        )
+    return token_secret_name
+
+
 def resolve_service_outputs(
     environment: str,
     services_tf_dir: Path = REPO_ROOT / "infrastructure" / "services",
@@ -122,28 +147,17 @@ def resolve_service_outputs(
         "crm_contentguru_wh_url",
         workspace=environment,
     ).rstrip("/")
-    token_secret_name = _run_terraform(
-        services_tf_dir,
-        "output",
-        "-raw",
-        "dvla_storm_inbound_webhook_token_secret_name",
-        workspace=environment,
-    )
 
     if not webhook_url:
         raise StormWebhookError(
             "Terraform output 'crm_contentguru_wh_url' returned an empty string"
-        )
-    if not token_secret_name:
-        raise StormWebhookError(
-            "Terraform output 'dvla_storm_inbound_webhook_token_secret_name' returned an empty string"
         )
 
     return {
         "webhook_url": _validate_https_url(
             webhook_url, "Terraform crm_contentguru_wh_url"
         ),
-        "token_secret_name": token_secret_name,
+        "token_secret_name": resolve_token_secret_name(environment, services_tf_dir),
     }
 
 
@@ -167,6 +181,20 @@ def get_secret_json(
     return parsed
 
 
+def put_secret_json(
+    secrets_client: SecretsManagerClient,
+    secret_id: str,
+    payload: dict[str, str],
+) -> None:
+    """Write a validated token-to-owner mapping back to AWS Secrets Manager."""
+    if not payload:
+        raise ValueError("Refusing to write an empty token registry to Secrets Manager")
+    secrets_client.put_secret_value(
+        SecretId=secret_id,
+        SecretString=json.dumps(payload),
+    )
+
+
 def extract_storm_credentials(secret_data: dict[str, Any]) -> dict[str, str]:
     """Validate and extract required Storm API credentials and HTTPS base URL."""
     creds: dict[str, str] = {}
@@ -188,24 +216,37 @@ def extract_storm_credentials(secret_data: dict[str, Any]) -> dict[str, str]:
     return creds
 
 
-def extract_webhook_token(token_registry: dict[str, Any]) -> str:
-    """Extract the single active webhook URL token from the Secrets Manager registry."""
-    valid_tokens = [
-        token.strip()
+def extract_token_entries(token_registry: dict[str, Any]) -> dict[str, str]:
+    """Extract stripped non-empty {token: owner} entries from a token registry."""
+    valid_entries = {
+        token.strip(): owner.strip()
         for token, owner in token_registry.items()
         if isinstance(token, str)
         and token.strip()
         and isinstance(owner, str)
         and owner.strip()
-    ]
-    if not valid_tokens:
+    }
+    if not valid_entries:
         raise ValueError("No valid webhook URL token found in Secrets Manager registry")
-    if len(valid_tokens) > 1:
+    return valid_entries
+
+
+def extract_webhook_token(token_registry: dict[str, Any]) -> str:
+    """Extract the single active webhook URL token from the Secrets Manager registry."""
+    valid_entries = extract_token_entries(token_registry)
+    if len(valid_entries) > 1:
         raise ValueError(
-            f"Expected exactly 1 active webhook token in Secrets Manager registry, found {len(valid_tokens)}"
+            f"Expected exactly 1 active webhook token in Secrets Manager registry, "
+            f"found {len(valid_entries)}. Run with --rotate-token-and-replace-webhook "
+            f"or --rotate-token-only to reconcile onto a single fresh token."
         )
 
-    return valid_tokens[0]
+    return next(iter(valid_entries))
+
+
+def generate_webhook_token() -> str:
+    """Generate a cryptographically random UUIDv4 token string."""
+    return str(uuid.uuid4())
 
 
 def build_authenticated_webhook_uri(base_webhook_url: str, token: str) -> str:
@@ -260,6 +301,15 @@ def redact_tokens_in_text(text: str) -> str:
     return re.sub(r"(?i)([?&]token=)[^&\s\"'\}#\],]+", r"\1***REDACTED***", text)
 
 
+def _prompt_yes_confirmation(prompt_text: str) -> bool:
+    try:
+        answer = input(prompt_text)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return answer.strip().lower() == "yes"
+
+
 def confirm_webhook_deletion(storm_base_url: str, action_description: str) -> bool:
     """Warn the operator and require explicit 'yes' confirmation before deleting a webhook."""
     target_url = f"{storm_base_url.rstrip('/')}{STORM_WEBHOOK_PATH}"
@@ -269,13 +319,24 @@ def confirm_webhook_deletion(storm_base_url: str, action_description: str) -> bo
         action_description,
         target_url,
     )
-    try:
-        answer = input("Type 'yes' to confirm deletion of the existing Storm webhook: ")
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return False
+    return _prompt_yes_confirmation(
+        "Type 'yes' to confirm deletion of the existing Storm webhook: "
+    )
 
-    return answer.strip().lower() == "yes"
+
+def confirm_token_only_rotation(environment: str, secret_name: str) -> bool:
+    """Warn the operator and require explicit 'yes' confirmation before revoking the active token."""
+    logger.warning(
+        "WARNING: You are about to rotate the inbound webhook URL token in '%s' "
+        "(environment '%s') WITHOUT updating Content Guru Storm. Any active Storm "
+        "webhook pointing at this environment will immediately be rejected (HTTP 403) "
+        "until re-registered.",
+        secret_name,
+        environment,
+    )
+    return _prompt_yes_confirmation(
+        "Type 'yes' to confirm immediate token revocation and rotation: "
+    )
 
 
 def call_storm_webhook_api(
@@ -316,7 +377,8 @@ def call_storm_webhook_api(
         if exc.code == 409:
             raise StormWebhookError(
                 "Storm webhook subscription already exists (HTTP 409). "
-                "Re-run with --replace to delete the existing subscription first."
+                "Re-run with --replace-webhook or --rotate-token-and-replace-webhook "
+                "to delete the existing subscription first."
             ) from exc
         if exc.code == 404 and method in ("GET", "DELETE"):
             return {"status_code": 404, "body": {}}
@@ -340,7 +402,10 @@ def call_storm_webhook_api(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments."""
     parser = argparse.ArgumentParser(
-        description="Register, inspect, replace, or delete the inbound Content Guru Storm webhook URL.",
+        description=(
+            "Register, inspect, replace, delete, or rotate the inbound Content Guru "
+            "Storm webhook URL and token."
+        ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
@@ -350,28 +415,143 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Target environment / Terraform workspace (defaults to active Terraform workspace)",
     )
 
-    mode_group = parser.add_mutually_exclusive_group()
+    mode_group = parser.add_mutually_exclusive_group(required=True)
     mode_group.add_argument(
-        "--get",
+        "--get-webhook",
         action="store_true",
         help="Fetch and display the currently registered Storm webhook URL (masked)",
     )
     mode_group.add_argument(
-        "--replace",
+        "--register-webhook",
         action="store_true",
-        help="Delete any existing Storm webhook subscription before registering",
+        help="Register this environment's webhook URL in Storm using the current token",
     )
     mode_group.add_argument(
-        "--delete",
+        "--replace-webhook",
+        action="store_true",
+        help="Delete any existing Storm webhook subscription before registering with the current token",
+    )
+    mode_group.add_argument(
+        "--delete-webhook",
         action="store_true",
         help="Delete the currently registered Storm webhook subscription without replacing it",
     )
     mode_group.add_argument(
+        "--rotate-token-only",
+        action="store_true",
+        help=(
+            "Immediately replace the token in AWS Secrets Manager without calling Storm "
+            "(emergency revocation / kill-switch)"
+        ),
+    )
+    mode_group.add_argument(
+        "--rotate-token-and-replace-webhook",
+        action="store_true",
+        help=(
+            "Stage a fresh token in AWS Secrets Manager alongside the active token, "
+            "replace the Storm webhook subscription, then remove old tokens"
+        ),
+    )
+    mode_group.add_argument(
         "--dry-run",
         action="store_true",
-        help="Resolve secrets and print target details without calling Storm",
+        help="Resolve secrets and print target details without modifying Secrets Manager or calling Storm",
     )
     return parser.parse_args(argv)
+
+
+def _delete_existing_storm_webhook(storm_creds: dict[str, str]) -> None:
+    del_result = call_storm_webhook_api(storm_creds, "DELETE")
+    if del_result["status_code"] == 404:
+        logger.info("No existing webhook found (HTTP 404); proceeding to register.")
+    else:
+        logger.info(
+            "Existing subscription deleted | status=%s", del_result["status_code"]
+        )
+
+
+def _register_storm_webhook(
+    storm_creds: dict[str, str], authenticated_uri: str
+) -> None:
+    result = call_storm_webhook_api(
+        storm_creds,
+        "POST",
+        payload={
+            "url": authenticated_uri,
+            "eventTypes": ["Message", "InteractionStatus", "Typing"],
+        },
+    )
+    logger.info(
+        "Storm webhook registered successfully | status=%s | response=%s",
+        result["status_code"],
+        redact_tokens_in_text(str(result["body"])),
+    )
+
+
+def _rotate_token_only(
+    secrets_client: SecretsManagerClient,
+    explicit_env: str | None,
+) -> int:
+    environment = resolve_environment(explicit_env)
+    token_secret_name = resolve_token_secret_name(environment)
+
+    if not confirm_token_only_rotation(environment, token_secret_name):
+        logger.info("Token rotation cancelled by user; no changes made.")
+        return 1
+
+    new_token = generate_webhook_token()
+    put_secret_json(secrets_client, token_secret_name, {new_token: TOKEN_OWNER})
+    logger.info(
+        "Rotated inbound webhook URL token in Secrets Manager without calling Storm | "
+        "environment=%s | secret=%s",
+        environment,
+        token_secret_name,
+    )
+    return 0
+
+
+def _rotate_token_and_replace_webhook(
+    secrets_client: SecretsManagerClient,
+    storm_creds: dict[str, str],
+    environment: str,
+    service_outputs: dict[str, str],
+    token_registry: dict[str, Any],
+) -> int:
+    token_secret_name = service_outputs["token_secret_name"]
+    valid_entries = extract_token_entries(token_registry)
+    new_token = generate_webhook_token()
+    authenticated_uri = build_authenticated_webhook_uri(
+        service_outputs["webhook_url"], new_token
+    )
+
+    if not confirm_webhook_deletion(
+        storm_creds["base_url"],
+        f"rotate the webhook token and replace the existing Storm webhook subscription "
+        f"with environment '{environment}'",
+    ):
+        logger.info("Rotation and replacement cancelled by user; no changes made.")
+        return 1
+
+    # 1. Stage new token alongside existing active token(s) for zero-drop cutover
+    staged_registry = {**valid_entries, new_token: TOKEN_OWNER}
+    put_secret_json(secrets_client, token_secret_name, staged_registry)
+    logger.info(
+        "Staged fresh webhook token in Secrets Manager alongside %d existing token(s) | secret=%s",
+        len(valid_entries),
+        token_secret_name,
+    )
+
+    # 2. Replace webhook in Storm (Storm synchronously verifies new_token before returning 200)
+    _delete_existing_storm_webhook(storm_creds)
+    _register_storm_webhook(storm_creds, authenticated_uri)
+
+    # 3. Remove old token(s) now that Storm is verified on new_token
+    put_secret_json(secrets_client, token_secret_name, {new_token: TOKEN_OWNER})
+    logger.info(
+        "Removed retired webhook token(s) from Secrets Manager | secret=%s",
+        token_secret_name,
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -383,11 +563,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
     secrets_client = boto3.client("secretsmanager", region_name=AWS_REGION)
+
+    if args.rotate_token_only:
+        return _rotate_token_only(secrets_client, args.environment)
+
     shared_secret_name = resolve_shared_secret_name()
     storm_secret = get_secret_json(secrets_client, shared_secret_name)
     storm_creds = extract_storm_credentials(storm_secret)
 
-    if args.get:
+    if args.get_webhook:
         current = call_storm_webhook_api(storm_creds, "GET")
         if current["status_code"] == 404:
             logger.info("No webhook is currently registered in Storm.")
@@ -406,7 +590,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if args.delete:
+    if args.delete_webhook:
         if not confirm_webhook_deletion(
             storm_creds["base_url"],
             "permanently delete the active Storm webhook subscription",
@@ -429,6 +613,16 @@ def main(argv: list[str] | None = None) -> int:
     token_registry = get_secret_json(
         secrets_client, service_outputs["token_secret_name"]
     )
+
+    if args.rotate_token_and_replace_webhook:
+        return _rotate_token_and_replace_webhook(
+            secrets_client,
+            storm_creds,
+            environment,
+            service_outputs,
+            token_registry,
+        )
+
     webhook_token = extract_webhook_token(token_registry)
     authenticated_uri = build_authenticated_webhook_uri(
         service_outputs["webhook_url"], webhook_token
@@ -446,7 +640,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("Dry run enabled; skipping Storm API request.")
         return 0
 
-    if args.replace:
+    if args.replace_webhook:
         if not confirm_webhook_deletion(
             storm_creds["base_url"],
             f"replace the existing Storm webhook subscription with environment '{environment}'",
@@ -454,27 +648,9 @@ def main(argv: list[str] | None = None) -> int:
             logger.info("Replacement cancelled by user; no changes made.")
             return 1
 
-        del_result = call_storm_webhook_api(storm_creds, "DELETE")
-        if del_result["status_code"] == 404:
-            logger.info("No existing webhook found (HTTP 404); proceeding to register.")
-        else:
-            logger.info(
-                "Existing subscription deleted | status=%s", del_result["status_code"]
-            )
+        _delete_existing_storm_webhook(storm_creds)
 
-    result = call_storm_webhook_api(
-        storm_creds,
-        "POST",
-        payload={
-            "url": authenticated_uri,
-            "eventTypes": ["Message", "InteractionStatus", "Typing"],
-        },
-    )
-    logger.info(
-        "Storm webhook registered successfully | status=%s | response=%s",
-        result["status_code"],
-        redact_tokens_in_text(str(result["body"])),
-    )
+    _register_storm_webhook(storm_creds, authenticated_uri)
     return 0
 
 

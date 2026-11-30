@@ -219,8 +219,6 @@ def lambda_handler(event: Dict[str, Any], lambda_context: object) -> Dict[str, A
         )
         return _response(400, {"error": "Invalid JSON body", "request_id": request_id})
 
-    client_secret = _fetch_client_secret()
-
     provided_signature = _get_header_case_insensitive(
         event.get("headers"), "WebhookSignature"
     )
@@ -233,6 +231,8 @@ def lambda_handler(event: Dict[str, Any], lambda_context: object) -> Dict[str, A
             401,
             {"error": "Missing WebhookSignature header", "request_id": request_id},
         )
+
+    client_secret = _fetch_client_secret()
 
     expected_signature = _compute_webhook_signature(raw_body, client_secret)
     if not hmac.compare_digest(provided_signature, expected_signature):

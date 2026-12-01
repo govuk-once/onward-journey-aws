@@ -7,13 +7,16 @@ from types import SimpleNamespace
 
 import pytest
 
-# Required module-level environment variables before importing the Lambda handler
+# Provide fallback values only when unset before importing the Lambda module,
+# avoiding unconditional global mutation during pytest collection.
 os.environ.setdefault(
     "DVLA_STORM_SECRET_ARN",
     "arn:aws:secretsmanager:eu-west-2:123456789012:secret:dvla-storm",
 )
 os.environ.setdefault("ROUTER_FUNCTION_NAME", "crm-wh-router-test")
-os.environ["SECRETS_ENDPOINT_URL"] = "https://secretsmanager.eu-west-2.amazonaws.com"
+os.environ.setdefault(
+    "SECRETS_ENDPOINT_URL", "https://secretsmanager.eu-west-2.amazonaws.com"
+)
 
 import lambdas.crm_wh_validator_cgstorm.handler as validator
 
@@ -216,6 +219,8 @@ class TestInboundSignatureAuthentication:
         assert (
             json.loads(response["body"])["error"] == "Missing WebhookSignature header"
         )
+        # Ensure missing signatures fail fast before hitting Secrets Manager
+        assert mock_secrets_manager.call_count == 0
         assert mock_router_lambda.invocations == []
 
     @pytest.mark.parametrize(

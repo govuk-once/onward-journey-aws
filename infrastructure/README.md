@@ -97,7 +97,7 @@ All others deploy 2 branches so developers can check that the multibranch featur
 - **Finding Credentials:** To retrieve the plain-text usernames and passwords for each branch, view the `${var.environment}/frontend/tester-credentials` secret in AWS Secrets Manager. URLs can be found in the Amplify section of AWS Console.
 - **Rotating Credentials:** The Amplify branch resource uses `lifecycle { ignore_changes = [basic_auth_credentials] }` to prevent a perpetual Terraform diff caused by the AWS API not returning credentials. To rotate a password, you must force a replacement of the specific branch (e.g., `terraform apply -replace='aws_amplify_branch.testers["1"]'`).
 
-### 9. Content Guru Storm Webhook Registratio & Token Management
+### 9. Content Guru Storm Webhook Registration & Token Management
 
 `infrastructure/scripts/register_storm_webhook.py` manages the inbound Content Guru Storm Web Chat webhook subscription (`POST`, `GET`, and `DELETE /api/v1/webhooks`) and its URL query-parameter token in AWS Secrets Manager. It resolves the target API Gateway endpoint and AWS Secrets Manager secret names directly from Terraform outputs.
 

@@ -50,9 +50,9 @@ logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 
 DVLA_STORM_SECRET_ARN = os.environ["DVLA_STORM_SECRET_ARN"]
 ROUTER_FUNCTION_NAME = os.environ["ROUTER_FUNCTION_NAME"]
-SECRETS_ENDPOINT_URL = os.environ["SECRETS_ENDPOINT_URL"]
 
-secrets_client = boto3.client("secretsmanager", endpoint_url=SECRETS_ENDPOINT_URL)
+# Service endpoint URLs are injected via AWS_ENDPOINT_URL_* env vars in Terraform
+secrets_client = boto3.client("secretsmanager")
 lambda_client = boto3.client("lambda")
 
 VERIFICATION_EVENT_TYPES = ("Verify", "WebhookVerification")

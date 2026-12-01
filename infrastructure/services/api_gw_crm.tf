@@ -42,11 +42,11 @@ module "crm_wh_validator_cgstorm" {
   security_group_ids = [aws_security_group.crm_wh_validator_cgstorm_sg.id]
 
   environment_variables = {
-    LOG_LEVEL               = "INFO"
-    DVLA_STORM_SECRET_ARN   = data.aws_secretsmanager_secret.dvla_storm_credentials.arn
-    ROUTER_FUNCTION_NAME    = module.crm_wh_router.function_name
-    SECRETS_ENDPOINT_URL    = "https://${aws_vpc_endpoint.endpoints["secrets"].dns_entry[0].dns_name}"
-    AWS_ENDPOINT_URL_LAMBDA = "https://${aws_vpc_endpoint.endpoints["lambda"].dns_entry[0].dns_name}"
+    LOG_LEVEL                       = "INFO"
+    DVLA_STORM_SECRET_ARN           = data.aws_secretsmanager_secret.dvla_storm_credentials.arn
+    ROUTER_FUNCTION_NAME            = module.crm_wh_router.function_name
+    AWS_ENDPOINT_URL_SECRETSMANAGER = "https://${aws_vpc_endpoint.endpoints["secrets"].dns_entry[0].dns_name}"
+    AWS_ENDPOINT_URL_LAMBDA         = "https://${aws_vpc_endpoint.endpoints["lambda"].dns_entry[0].dns_name}"
   }
 
   policy_statements = [

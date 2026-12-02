@@ -3,15 +3,17 @@
 
 locals {
   # 1. Absolute paths
-  root_dir                 = abspath("${path.module}/../..")
-  app_dir                  = abspath("${path.module}/../../app")
-  core_staging_dir         = abspath("${path.module}/../../dist/core_layer")
-  integrations_staging_dir = abspath("${path.module}/../../dist/integrations_layer")
-  core_output_zip          = abspath("${path.module}/../../dist/core_layer_payload.zip")
-  integrations_output_zip  = abspath("${path.module}/../../dist/integrations_layer_payload.zip")
+  root_dir = abspath("${path.module}/../..")
+  app_dir  = "${local.root_dir}/app"
+  dist_dir = "${local.root_dir}/dist"
 
-  agentcore_staging_dir = abspath("${path.module}/../../dist/agentcore_staging")
-  agentcore_output_zip  = abspath("${path.module}/../../dist/agentcore_payload.zip")
+  core_staging_dir         = "${local.dist_dir}/core_layer"
+  integrations_staging_dir = "${local.dist_dir}/integrations_layer"
+  core_output_zip          = "${local.dist_dir}/core_layer_payload.zip"
+  integrations_output_zip  = "${local.dist_dir}/integrations_layer_payload.zip"
+
+  agentcore_staging_dir = "${local.dist_dir}/agentcore_staging"
+  agentcore_output_zip  = "${local.dist_dir}/agentcore_payload.zip"
 
   # 2. Track source code changes
   core_layer_triggers = {
@@ -205,9 +207,9 @@ resource "null_resource" "build_agentcore_payload" {
 # RDS SEEDER
 data "archive_file" "rds_seeder_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/rds_seeder_payload.zip"
+  output_path = "${local.dist_dir}/rds_seeder_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/rds_seeder/handler.py")
+    content  = file("${local.app_dir}/lambdas/rds_seeder/handler.py")
     filename = "handler.py"
   }
 }
@@ -215,9 +217,9 @@ data "archive_file" "rds_seeder_zip" {
 # RDS TOOL
 data "archive_file" "rds_tool_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/rds_tool_payload.zip"
+  output_path = "${local.dist_dir}/rds_tool_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/rds_tool/handler.py")
+    content  = file("${local.app_dir}/lambdas/rds_tool/handler.py")
     filename = "handler.py"
   }
 }
@@ -225,9 +227,9 @@ data "archive_file" "rds_tool_zip" {
 # KB SYNC: CHECK KB METADATA
 data "archive_file" "kb_sync_check_kb_meta_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/kb_sync_check_kb_meta_payload.zip"
+  output_path = "${local.dist_dir}/kb_sync_check_kb_meta_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/kb_sync/check_kb_meta/handler.py")
+    content  = file("${local.app_dir}/lambdas/kb_sync/check_kb_meta/handler.py")
     filename = "handler.py"
   }
 }
@@ -235,9 +237,9 @@ data "archive_file" "kb_sync_check_kb_meta_zip" {
 # KB SYNC: CHECK SYNC METADATA
 data "archive_file" "kb_sync_check_sync_meta_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/kb_sync_check_sync_meta_payload.zip"
+  output_path = "${local.dist_dir}/kb_sync_check_sync_meta_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/kb_sync/check_sync_meta/handler.py")
+    content  = file("${local.app_dir}/lambdas/kb_sync/check_sync_meta/handler.py")
     filename = "handler.py"
   }
 }
@@ -245,9 +247,9 @@ data "archive_file" "kb_sync_check_sync_meta_zip" {
 # KB SYNC: FETCH ARTICLES
 data "archive_file" "kb_sync_fetch_articles_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/kb_sync_fetch_articles_payload.zip"
+  output_path = "${local.dist_dir}/kb_sync_fetch_articles_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/kb_sync/fetch_articles/handler.py")
+    content  = file("${local.app_dir}/lambdas/kb_sync/fetch_articles/handler.py")
     filename = "handler.py"
   }
 }
@@ -255,9 +257,9 @@ data "archive_file" "kb_sync_fetch_articles_zip" {
 # KB SYNC: UPSERT
 data "archive_file" "kb_sync_upsert_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/kb_sync_upsert_payload.zip"
+  output_path = "${local.dist_dir}/kb_sync_upsert_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/kb_sync/upsert/handler.py")
+    content  = file("${local.app_dir}/lambdas/kb_sync/upsert/handler.py")
     filename = "handler.py"
   }
 }
@@ -265,9 +267,9 @@ data "archive_file" "kb_sync_upsert_zip" {
 # KB SYNC: UPDATE SYNC META
 data "archive_file" "kb_sync_update_sync_meta_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/kb_sync_update_sync_meta_payload.zip"
+  output_path = "${local.dist_dir}/kb_sync_update_sync_meta_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/kb_sync/update_sync_meta/handler.py")
+    content  = file("${local.app_dir}/lambdas/kb_sync/update_sync_meta/handler.py")
     filename = "handler.py"
   }
 }
@@ -275,9 +277,9 @@ data "archive_file" "kb_sync_update_sync_meta_zip" {
 # KB SYNC: CLEANUP UNMAPPED
 data "archive_file" "kb_sync_cleanup_unmapped_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/kb_sync_cleanup_unmapped_payload.zip"
+  output_path = "${local.dist_dir}/kb_sync_cleanup_unmapped_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/kb_sync/cleanup_unmapped/handler.py")
+    content  = file("${local.app_dir}/lambdas/kb_sync/cleanup_unmapped/handler.py")
     filename = "handler.py"
   }
 }
@@ -285,9 +287,9 @@ data "archive_file" "kb_sync_cleanup_unmapped_zip" {
 # RDS INIT
 data "archive_file" "rds_init_zip" {
   type        = "zip"
-  output_path = "${path.module}/../../dist/rds_init_payload.zip"
+  output_path = "${local.dist_dir}/rds_init_payload.zip"
   source {
-    content  = file("${path.module}/../../app/lambdas/rds_init/handler.py")
+    content  = file("${local.app_dir}/lambdas/rds_init/handler.py")
     filename = "handler.py"
   }
 }

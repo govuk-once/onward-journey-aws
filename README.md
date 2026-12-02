@@ -159,13 +159,20 @@ Once the stack is green, follow the [Backend Integration Testing Guide](tests/RE
 Python dependencies and test configuration live at the repository root (`pyproject.toml` and `uv.lock`).
 
 ### Unit Tests
-Run all unit tests offline from the repository root:
+
+Locations:
+`app/tests/unit`
+`infrastructure/scripts/tests`
+
+Run all backend and infrastructure unit tests offline from the repository root:
 ```bash
 uv run pytest
 ```
 
 ### Backend Integration & DeepEval Tests
-For AWS-dependent integration and LLM judge tests (DeepEval), see the [App Testing Guide](app/README.md#testing).
+Location: `app/tests/integration`
+
+See the [App Testing Guide](app/README.md#testing).
 
 ### Post-Deployment Integration Tests
 To verify a deployed stack via the CLI, see the [Backend Integration Testing Guide](tests/README.md).

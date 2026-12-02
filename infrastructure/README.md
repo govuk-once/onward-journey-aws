@@ -139,7 +139,7 @@ uv run infrastructure/scripts/register_storm_webhook.py -e <environment> --rotat
 #### Running Unit Tests
 
 ```bash
-PYTHONPATH=. uv run --project app pytest infrastructure/scripts/tests/test_register_storm_webhook.py
+uv run pytest infrastructure/scripts/tests/test_register_storm_webhook.py
 ```
 
 ---

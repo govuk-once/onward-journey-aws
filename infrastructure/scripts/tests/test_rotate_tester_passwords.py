@@ -1,14 +1,11 @@
 import base64
 import json
 import subprocess
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from botocore.exceptions import ClientError, NoCredentialsError
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import rotate_tester_passwords as rot
 
 

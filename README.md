@@ -172,7 +172,7 @@ uv run pytest
 ### Backend Integration & DeepEval Tests
 Location: `app/tests/integration`
 
-See the [App Testing Guide](app/README.md#testing).
+For these AWS-dependent integration and LLM judge tests (DeepEval), see the [App Testing Guide](app/README.md#testing).
 
 ### Post-Deployment Integration Tests
 To verify a deployed stack via the CLI, see the [Backend Integration Testing Guide](tests/README.md).

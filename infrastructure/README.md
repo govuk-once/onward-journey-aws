@@ -2,12 +2,12 @@
 
 This directory contains the terraform code to deploy an instance of the onwards journey application and supporting services.
 
-## The "Shared VPC, Isolated Stack" Model
+## The "Shared Foundation, Isolated Stack" Model
 
-We utilise a model where foundational networking is **shared** across the account, while application resources are **isolated** per developer environment.
+We utilise a model where foundational, account-level infrastructure is **shared** across the account, while application resources are **isolated** per developer environment.
 
-- **How:** A single, persistent **Shared VPC** is provisioned once in the `default` workspace. Individual developer resources (Orchestrators, Databases, etc.) are then deployed into this VPC using dedicated Terraform workspaces.
-- **Why:** This approach avoids hitting AWS VPC limits and reduces deployment times by reusing the heavy networking infrastructure. It ensures a consistent network configuration across the team while maintaining total security and data isolation for each developer.
+- **How:** A single, persistent **Shared Foundation** (`infrastructure/shared`) is provisioned once in the `default` workspace—covering the Shared VPC, centralised Slack alerting, and account-level CloudWatch log retention. Individual developer resources (`infrastructure/services`: Orchestrators, Databases, etc.) are then deployed into this foundation using dedicated Terraform workspaces.
+- **Why:** This approach avoids hitting AWS VPC limits, prevents workspaces from colliding on account-level singletons, and reduces deployment times by reusing heavy networking infrastructure. It ensures a consistent baseline across the team while maintaining security and data isolation for each developer.
 
 ---
 
@@ -21,9 +21,9 @@ To simplify connectivity and manage quotas, the networking layer is **shared and
 - **VPC Endpoints:** We provision interface and gateway endpoints for **Bedrock**, **Secrets Manager**, and **S3**. This allows the isolated stack to communicate with AWS services securely without leaving the private network.
 - **⚠️ Deployment Instructions:**
 Because the network belongs to everyone, you must use the dedicated VPC configuration to prevent your local workspace from overwriting the shared state. When initialising the VPC layer, you must combine your environment config with the vpc config:
-`terraform init -backend-config=../environments/<your-env>.config -backend-config=vpc.config`
+`terraform init -backend-config=../environments/<your-env>.config -backend-config=shared.config`
 - **Protection:** These resources use the `prevent_destroy = true` lifecycle guardrail to prevent accidental network disruption.
-- **⚠️ Tear Down Warning:** If you must destroy the VPC, you must first manually comment out the `prevent_destroy` lines in `infrastructure/vpc/vpc.tf`. **Do not do this unless you are certain no other developer is using the network.**
+- **⚠️ Tear Down Warning:** If you must destroy the VPC, you must first manually comment out the `prevent_destroy` lines in `infrastructure/shared/shared.tf`. **Do not do this unless you are certain no other developer is using the network.**
 
 ### 2. Environment Isolation
 
@@ -102,6 +102,19 @@ All others deploy 2 branches so developers can check that the multibranch featur
 `infrastructure/scripts/register_storm_webhook.py` manages the inbound Content Guru Storm Web Chat webhook subscription (`POST`, `GET`, and `DELETE /api/v1/webhooks`) and its URL query-parameter token in AWS Secrets Manager. It resolves the target API Gateway endpoint and AWS Secrets Manager secret names directly from Terraform outputs.
 
 > **Important:** Do not manually edit the inbound webhook URL token in the AWS Secrets Manager console. Always use `--rotate-token-and-replace-webhook` or `--rotate-token-only` so token format, staging, and cleanup remain consistent.
+
+### 10. Account-Level CloudWatch Log Retention (AgentCore)
+
+Bedrock AgentCore automatically provisions its own runtime log groups (`/aws/bedrock-agentcore/runtimes/<runtime-id>-DEFAULT`) with **Never Expire** retention by default. Rather than trying to pre-create or manage AWS-generated log group names inside each developer workspace, we enforce a single account-level CloudWatch Logs `RETENTION_POLICY` (`agentcore-runtime-default-retention`) in `infrastructure/shared/cloudwatch_retention.tf` (`default` workspace). Keeping this in the shared layer covers all existing and future runtime log groups automatically while preventing developer workspaces in `infrastructure/services` from colliding on the account-level singleton.
+
+- **Policy Settings:** `30` days (`RETROACTIVE`) in `eu-west-2` for prefix `/aws/bedrock-agentcore/runtimes/` (other log groups such as `/aws/lambda/*` are unaffected; AWS propagation takes up to 24 hours).
+- **Implementation:** Because our pinned `hashicorp/aws` provider (`6.69.1`) predates native `RETENTION_POLICY` support, the policy is managed via two `terraform_data` resources (separating destroy-only lifecycle from in-place config updates) paired with a Terraform `check` block for live drift detection.
+- **Prerequisites:** Requires `jq` and an AWS CLI v2 release supporting `--policy-type RETENTION_POLICY`.
+- **Expected Plan Warning:** During `terraform plan` on a fresh account (before initial `apply`) or when planning a retention config change, `check.agentcore_runtime_retention_drift_check` will emit a non-blocking warning because the live AWS policy does not yet match HCL. This clears automatically after `terraform apply`.
+- **Reconciling Out-of-Band Drift:** If the `check` block warns of drift on an existing account, run:
+  ```bash
+  cd infrastructure/shared
+  terraform apply -replace=terraform_data.agentcore_runtime_retention_config
 
 #### Prerequisites
 

@@ -73,7 +73,7 @@ aws_account_id = "<AWS account ID>"
 We use the GDS CLI to assume roles on our development machines. To see a list of relevant roles, run `gds aws | grep onwardjourney`. You can use these roles by running e.g. `gds aws <role-name> -- terraform plan`, or start a new authenticated shell session with `gds aws <role-name> -- $SHELL`.
 
 ### Phase 1: The Shared Foundation
-**Note:** You only need to run this phase if you are deploying to a **new AWS account** or have **changed the shared network or alerting infrastructure**.
+**Note:** You only need to run this phase if you are deploying to a **new AWS account** or have **changed the shared network, alerting, or AgentCore Runtime Cloudwatch log retention infrastructure**.
 
 **CRITICAL:** This layer MUST be deployed using the **`default`** Terraform workspace.
 
@@ -109,6 +109,11 @@ Error alerting is managed centrally within this layer:
 - CloudWatch metric alarms (for Lambdas, NAT Gateways, and SQS queues) publish directly to an account-wide SNS topic (`slack_alerts`).
 - A dedicated Slack Notifier Lambda (`app/lambdas/slack_notifier/handler.py`) consumes these notifications, dynamically resolves affected resources, extracts up to three recent error logs (strictly excluding warnings), and builds direct AWS Console deep links.
 - Messages are dispatched to Slack via the incoming webhook URL stored securely in AWS Secrets Manager, with support for push notification previews and grouped alert diagnostics.
+
+#### CloudWatch Log Retention (AgentCore Runtimes)
+Enforces **30-day retention** across AWS-managed Bedrock AgentCore runtime log groups (`/aws/bedrock-agentcore/runtimes/*`), which default to Never Expire.
+- **Note:** Requires `jq` and an AWS CLI v2 release supporting `RETENTION_POLICY`. A `Check block assertion failed` warning during the initial `terraform plan` on a fresh account is expected and clears after `terraform apply`.
+- See [Account-Level CloudWatch Log Retention](infrastructure/README.md#10-account-level-cloudwatch-log-retention-agentcore) for implementation details and drift reconciliation.
 
 ### Phase 2: Your Developer Workspace (Services)
 Most daily development happens here. This layer uses **individual developer workspaces** for isolation. Follow these steps for a complete deployment of the services infrastructure:

@@ -10,6 +10,11 @@ terraform {
       source  = "hashicorp/aws"
       version = "6.69.1"
     }
+
+    external = {
+      source  = "hashicorp/external"
+      version = "~> 2.0"
+    }
   }
 
   backend "s3" {

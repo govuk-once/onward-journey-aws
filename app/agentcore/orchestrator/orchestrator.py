@@ -280,7 +280,18 @@ async def orchestrator_entrypoint(event):
                     logger.info("🛠️ TOOL CALL: %s", chunk.tool_call_chunks[0].get('name'))
                     logged_tool_ids.add(msg_id)
                 elif is_tool_result:
-                    logger.info("📥 TOOL RESULT: %s...", str(chunk.content)[:200])
+                    tool_name = getattr(chunk, 'name', 'unknown')
+                    result_str = str(chunk.content)
+                    logger.info(
+                        "📥 TOOL RESULT: tool=%s | length=%d",
+                        tool_name,
+                        len(result_str),
+                    )
+                    logger.debug(
+                        "📥 TOOL RESULT preview: tool=%s | content=%s...",
+                        tool_name,
+                        result_str[:200],
+                    )
                     logged_tool_ids.add(msg_id)
 
             # --- WEBSOCKET TEXT PUSH LOGIC & ACCUMULATION ---

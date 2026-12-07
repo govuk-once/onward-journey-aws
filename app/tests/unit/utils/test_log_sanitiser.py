@@ -82,3 +82,16 @@ class TestCreateAuditJson:
 
         with pytest.raises(TypeError, match="scrub_fields must be a sequence"):
             create_audit_json(event, scrub_fields="query")  # type: ignore[arg-type]
+
+    def test_payload_without_sensitive_fields_omits_all_length_fields(self):
+        event = {
+            "method": "check_chat_availability",
+            "thread_id": "t-123",
+            "live_chat_identifier": "ho-visa-005",
+        }
+
+        raw_json = create_audit_json(
+            event, scrub_fields=("message", "summary", "reason")
+        )
+
+        assert json.loads(raw_json) == event

@@ -111,7 +111,7 @@ resource "aws_lambda_function" "rds_tool" {
 
   environment {
     variables = {
-      CONTACTS_TABLE_NAME      = local.active_contacts_table
+      SEARCHABLE_TABLE_COLUMNS = jsonencode(local.searchable_table_columns)
       DB_HOST                  = aws_db_instance.dept_contacts_metadata.address
       DB_NAME                  = aws_db_instance.dept_contacts_metadata.db_name
       DB_USER                  = "rds_readonly_dept_contacts"
@@ -144,17 +144,29 @@ module "crm_tool" {
   security_group_ids = [aws_security_group.crm_tool_sg.id]
 
   environment_variables = {
-    ENV_PREFIX           = var.environment
-    SESSIONS_TABLE_NAME  = aws_dynamodb_table.sessions.name
-    SECRETS_ENDPOINT_URL = aws_vpc_endpoint.endpoints["secrets"].dns_entry[0].dns_name
+    ENV_PREFIX                       = var.environment
+    CRM_INTEGRATION_PARAMETER_PREFIX = "/shared/crm-integrations"
+    DVLA_STORM_SECRET_ARN            = data.aws_secretsmanager_secret.dvla_storm_credentials.arn
+    SESSIONS_TABLE_NAME              = aws_dynamodb_table.sessions.name
+    AWS_ENDPOINT_URL_SSM             = "https://${aws_vpc_endpoint.endpoints["parameter_store"].dns_entry[0]["dns_name"]}"
+    SECRETS_ENDPOINT_URL             = aws_vpc_endpoint.endpoints["secrets"].dns_entry[0]["dns_name"]
   }
 
   policy_statements = [
     {
-      Sid      = "CRMSecretAccess"
+      Sid      = "CRMParameterStoreAccess"
       Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue"]
-      Resource = "arn:aws:secretsmanager:${var.aws_region}:${var.aws_account_id}:secret:${var.environment}/crm-creds/*"
+      Action   = ["ssm:GetParameter"]
+      Resource = ["arn:aws:ssm:${var.aws_region}:${var.aws_account_id}:parameter/shared/crm-integrations/*"]
+    },
+    {
+      Sid    = "CRMSecretAccess"
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue"]
+      Resource = [
+        data.aws_secretsmanager_secret.dvla_storm_credentials.arn,
+        "arn:aws:secretsmanager:${var.aws_region}:${var.aws_account_id}:secret:${var.environment}/crm-creds/*",
+      ]
     },
     {
       Sid    = "DynamoDBSessionAccess"
@@ -163,7 +175,7 @@ module "crm_tool" {
         "dynamodb:GetItem",
         "dynamodb:UpdateItem"
       ]
-      Resource = aws_dynamodb_table.sessions.arn
+      Resource = [aws_dynamodb_table.sessions.arn]
     }
   ]
 }

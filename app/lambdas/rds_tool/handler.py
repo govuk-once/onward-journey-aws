@@ -13,19 +13,51 @@ Supported Methods:
       articles within a department's knowledge base.
 """
 
-import os
 import json
 import logging
+import os
+import re
 from typing import Tuple
-from utils.db import get_db_connection
+
 from utils.aws import get_bedrock_client
+from utils.db import get_db_connection
 from utils.log_sanitiser import create_audit_json
 
 logger = logging.getLogger()
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 
-CONTACTS_TABLE_NAME = os.environ.get("CONTACTS_TABLE_NAME")
+IDENTIFIER_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 SENSITIVE_AUDIT_FIELDS: Tuple[str, ...] = ("query",)
+
+
+def _load_searchable_table_columns() -> dict[str, tuple[str, ...]]:
+    """Loads validated {table_name: (allowed_cols...)} mappings from SEARCHABLE_TABLE_COLUMNS."""
+    raw = os.environ.get("SEARCHABLE_TABLE_COLUMNS", "{}")
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("SEARCHABLE_TABLE_COLUMNS must be a JSON object")
+
+    validated: dict[str, tuple[str, ...]] = {}
+    for table_name, columns in parsed.items():
+        table = str(table_name).strip()
+        if not IDENTIFIER_PATTERN.match(table):
+            raise ValueError(f"Invalid SQL table identifier: {table_name}")
+        if not isinstance(columns, list) or not columns:
+            raise ValueError(f"Table '{table}' must define at least one column")
+
+        safe_cols = []
+        for col in columns:
+            col_name = str(col).strip()
+            if not IDENTIFIER_PATTERN.match(col_name):
+                raise ValueError(f"Invalid SQL column identifier: {col}")
+            safe_cols.append(col_name)
+        validated[table] = tuple(safe_cols)
+
+    return validated
+
+
+SEARCHABLE_TABLE_COLUMNS = _load_searchable_table_columns()
+
 
 def lambda_handler(event, context):
     """
@@ -46,7 +78,7 @@ def lambda_handler(event, context):
 
     # 1. Extract the Tool Name from the Gateway Context
     custom_context = {}
-    if hasattr(context, 'client_context') and context.client_context:
+    if hasattr(context, "client_context") and context.client_context:
         custom_context = context.client_context.custom or {}
 
     full_method = custom_context.get("bedrockAgentCoreToolName", "")
@@ -67,7 +99,7 @@ def lambda_handler(event, context):
         modelId="amazon.titan-embed-text-v2:0",
         body=embed_body,
         contentType="application/json",
-        accept="application/json"
+        accept="application/json",
     )
     embedding = json.loads(embed_resp["body"].read())["embedding"]
 
@@ -92,29 +124,33 @@ def lambda_handler(event, context):
                 embed=str(embedding),
             )
             formatted_results = [
-                {"title": r[0], "content": r[1], "url": r[2]}
-                for r in results
+                {"title": r[0], "content": r[1], "url": r[2]} for r in results
             ]
         else:
-            # Default to Contact Search
-            results = conn.run(
-                f"""
-                SELECT service_name, phone_number, live_chat_identifier, knowledge_base_identifier, description
-                FROM {CONTACTS_TABLE_NAME}
-                ORDER BY embedding <=> :embed::vector LIMIT 3
-                """,
-                embed=str(embedding),
-            )
-            formatted_results = [
-                {
-                    "service": r[0],
-                    "phone": r[1],
-                    "live_chat_identifier": r[2],
-                    "knowledge_base_identifier": r[3],
-                    "info": r[4]
-                }
-                for r in results
-            ]
+            # Default to Contact Search across configured searchable tables
+            if not SEARCHABLE_TABLE_COLUMNS:
+                raise RuntimeError(
+                    "No searchable tables configured in SEARCHABLE_TABLE_COLUMNS"
+                )
+
+            scored_results = []
+            for table_name, allowed_cols in SEARCHABLE_TABLE_COLUMNS.items():
+                cols_sql = ", ".join(allowed_cols)
+                rows = conn.run(
+                    f"""
+                    SELECT {cols_sql}, (embedding <=> :embed::vector) AS distance
+                    FROM {table_name}
+                    ORDER BY distance ASC LIMIT 3
+                    """,
+                    embed=str(embedding),
+                )
+                dist_idx = len(allowed_cols)
+                for r in rows:
+                    item = {col: r[idx] for idx, col in enumerate(allowed_cols)}
+                    scored_results.append((float(r[dist_idx]), item))
+
+            scored_results.sort(key=lambda x: x[0])
+            formatted_results = [item for _, item in scored_results[:3]]
     finally:
         conn.close()
 

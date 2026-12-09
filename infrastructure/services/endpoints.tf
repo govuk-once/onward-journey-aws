@@ -40,6 +40,13 @@ locals {
       name            = "${var.environment}-bedrock-gateway-endpoint"
       security_groups = [aws_security_group.vpc_endpoints.id]
     }
+
+    # 6. Parameter Store Endpoint - Required for crm_tool to retrieve CRM integration config
+    parameter_store = {
+      service_suffix  = "ssm"
+      name            = "${var.environment}-parameter-store-endpoint"
+      security_groups = [aws_security_group.vpc_endpoints.id]
+    }
   }
 }
 

@@ -16,32 +16,33 @@ Supported Methods:
 import os
 import json
 import logging
+from typing import Tuple
 from utils.db import get_db_connection
 from utils.aws import get_bedrock_client
+from utils.log_sanitiser import create_audit_json
 
 logger = logging.getLogger()
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 
 CONTACTS_TABLE_NAME = os.environ.get("CONTACTS_TABLE_NAME")
+SENSITIVE_AUDIT_FIELDS: Tuple[str, ...] = ("query",)
 
 def lambda_handler(event, context):
     """
     Entry point for RDS search tool requests, routing to the appropriate search method.
 
     Args:
-        event (dict): The Lambda event object from the MCP Gateway, containing:
-            - method (str): The search method to execute.
-            - arguments (dict): Search parameters including:
-                - query (str): The natural language query to search for.
-                - kb_identifier (str, optional): Required for KB searches.
-        context (LambdaContext): AWS Lambda context object.
-
+        event (dict): Tool arguments forwarded by the AgentCore MCP Gateway:
+            - query (str): The natural language query to search for.
+            - kb_identifier (str, optional): Department KB slug (required for KB searches).
+        context (LambdaContext): AWS Lambda context containing `bedrockAgentCoreToolName`.
     Returns:
         list/dict: The raw search results (list of dicts) or an error dictionary.
             AgentCore Gateway will handle the JSON-RPC serialization.
     """
 
-    logger.info(f"📥 GATEWAY EVENT: {json.dumps(event)}")
+    audit_json = create_audit_json(event, scrub_fields=SENSITIVE_AUDIT_FIELDS)
+    logger.info("📥 GATEWAY EVENT: %s", audit_json)
 
     # 1. Extract the Tool Name from the Gateway Context
     custom_context = {}

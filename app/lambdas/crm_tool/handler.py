@@ -12,12 +12,12 @@ Supported Methods:
     - forward_user_message_to_crm: Ingests active user messages during an established human session.
 """
 
-import json
 import logging
 import os
 from typing import Any, Dict, Optional, Tuple
 from integrations.factory import Capability, ProviderFactory
 from integrations.tooling import log_metric
+from utils.log_sanitiser import create_audit_json
 
 logger = logging.getLogger()
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
@@ -29,24 +29,6 @@ SUPPORTED_METHODS = {
 }
 
 SENSITIVE_AUDIT_FIELDS: Tuple[str, ...] = ("message", "summary", "reason")
-
-
-def create_audit_json(
-    event: Dict[str, Any],
-    scrub_fields: Tuple[str, ...] = SENSITIVE_AUDIT_FIELDS,
-) -> str:
-    """
-    Scrubs sensitive free-text fields (message, summary, reason) from the event
-    payload and computes `<field>_length` for safe CloudWatch audit logging.
-    """
-    scrub_set = set(scrub_fields)
-    audit_event = {k: v for k, v in event.items() if k not in scrub_set}
-    for field in scrub_fields:
-        if field in event:
-            val = event.get(field)
-            audit_event[f"{field}_length"] = len(str(val)) if val is not None else 0
-    return json.dumps(audit_event)
-
 
 def execute_crm_method(
     method: str, thread_id: str, chat_id: Optional[str], event: Dict[str, Any]
@@ -120,8 +102,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     thread_id = event.get("thread_id")
     chat_id = event.get("live_chat_identifier")
 
-    audit_json = create_audit_json(event)
-
+    audit_json = create_audit_json(event, scrub_fields=SENSITIVE_AUDIT_FIELDS)
     # Fail fast and loudly if mandatory invocation parameters are missing
     for required_field in ["method", "thread_id"]:
         if not event.get(required_field):

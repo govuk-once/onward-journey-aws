@@ -146,7 +146,6 @@ module "crm_tool" {
   environment_variables = {
     ENV_PREFIX                       = var.environment
     CRM_INTEGRATION_PARAMETER_PREFIX = "/shared/crm-integrations"
-    DVLA_STORM_SECRET_ARN            = data.aws_secretsmanager_secret.dvla_storm_credentials.arn
     SESSIONS_TABLE_NAME              = aws_dynamodb_table.sessions.name
     AWS_ENDPOINT_URL_SSM             = "https://${aws_vpc_endpoint.endpoints["parameter_store"].dns_entry[0]["dns_name"]}"
     SECRETS_ENDPOINT_URL             = aws_vpc_endpoint.endpoints["secrets"].dns_entry[0]["dns_name"]
@@ -164,7 +163,7 @@ module "crm_tool" {
       Effect = "Allow"
       Action = ["secretsmanager:GetSecretValue"]
       Resource = [
-        data.aws_secretsmanager_secret.dvla_storm_credentials.arn,
+        "arn:aws:secretsmanager:${var.aws_region}:${var.aws_account_id}:secret:shared/crm-creds/*",
         "arn:aws:secretsmanager:${var.aws_region}:${var.aws_account_id}:secret:${var.environment}/crm-creds/*",
       ]
     },

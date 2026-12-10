@@ -5,7 +5,7 @@ locals {
 data "archive_file" "zip" {
   type        = "zip"
   source_dir  = "${path.module}/../../../app/lambdas/${local.source_directory}"
-  output_path = "${path.module}/../../../app/lambdas/${local.source_directory}.zip"
+  output_path = "${path.module}/../../../app/lambdas/${var.environment}-${var.function_name}.zip"
 }
 
 resource "aws_cloudwatch_log_group" "logs" {

@@ -104,6 +104,25 @@ After the first apply, populate the webhook secret created by the shared stack:
   }
   ```
 
+**6. Configure Shared CRM Parameters & Secrets**
+Shared CRM queue routing and credentials are managed at the account level so new queues can be onboarded without per-workspace Terraform changes:
+
+- **CRM Credentials (Secrets Manager):**
+  - Navigate to **AWS Console** -> **Secrets Manager**.
+  - Store shared department credentials under the `shared/crm-creds/*` prefix (e.g. `shared/crm-creds/<department>-<platform>`) as **key/value pairs** (for example: `account_id`, `api_key`, `api_secret`, `base_url`).
+- **Queue Routing Config (Systems Manager Parameter Store):**
+  - Navigate to **AWS Console** -> **Systems Manager** -> **Parameter Store**.
+  - Locate the parameter under `/shared/crm-integrations/<live_chat_identifier>`, select **Edit**, and paste the routing JSON into the **Value** field. Repeat for each queue.
+  - Example format (e.g. `/shared/crm-integrations/<department>-<service>-001`):
+    ```json
+    {
+      "platform": "<crm_platform>",
+      "queue_name": "<target_queue_name>",
+      "secret_id": "shared/crm-creds/<department>-<platform>"
+    }
+    ```
+  - *Note:* `secret_id` must match the secret name in Secrets Manager. The `crm_tool` Lambda resolves this dynamically at runtime.
+
 #### Error Alerting in Slack
 Error alerting is managed centrally within this layer:
 - CloudWatch metric alarms (for Lambdas, NAT Gateways, and SQS queues) publish directly to an account-wide SNS topic (`slack_alerts`).

@@ -175,7 +175,9 @@ def lambda_handler(event, context):
                     continue
 
             # Build Dynamic INSERT statement based on the active parameter map
-            col_names = ", ".join(params.keys()).replace("emb", "embedding")
+            col_names = ", ".join(
+                "embedding" if k == "emb" else k for k in params.keys()
+            )
             placeholders = ", ".join([f":{k}" for k in params.keys()])
 
             conn.run(

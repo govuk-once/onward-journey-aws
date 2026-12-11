@@ -111,8 +111,9 @@ Shared CRM queue routing and credentials are managed at the account level so new
   - Navigate to **AWS Console** -> **Secrets Manager**.
   - Store shared department credentials under the `shared/crm-creds/*` prefix (e.g. `shared/crm-creds/<department>-<platform>`) as **key/value pairs** (for example: `account_id`, `api_key`, `api_secret`, `base_url`).
 - **Queue Routing Config (Systems Manager Parameter Store):**
+  - If onboarding a brand-new queue (`<live_chat_identifier>`) that does not yet have a parameter in Parameter Store, add its parameter definition to `infrastructure/shared/parameters.tf` and apply Terraform first.
   - Navigate to **AWS Console** -> **Systems Manager** -> **Parameter Store**.
-  - Locate the parameter under `/shared/crm-integrations/<live_chat_identifier>`, select **Edit**, and paste the routing JSON into the **Value** field. Repeat for each queue.
+  - Locate the parameter under `/shared/crm-integrations/<live_chat_identifier>`, select **Edit**, and paste the routing JSON into the **Value** field. Repeat for each queue.**Value** field. Repeat for each queue.
   - Example format (e.g. `/shared/crm-integrations/<department>-<service>-001`):
     ```json
     {

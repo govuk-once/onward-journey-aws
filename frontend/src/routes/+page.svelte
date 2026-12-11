@@ -4,267 +4,307 @@
   import QuestionForm from "$lib/components/QuestionForm.svelte";
   import type { SendMessageHandler } from "$lib/components/QuestionForm.svelte";
   import { v7 as uuid } from "uuid";
-  import { GenesysClient } from "$lib/services/genesysClient.js";
-  import { OrchestratorClient } from "$lib/services/orchestratorClient";
+  import { ChatClient, type ChatMode } from "$lib/services/chatClient";
   import { markdownToHtml } from "$lib/utils/markdown";
   import { onMount } from "svelte";
   import { PUBLIC_CLIENT_WEBSOCKET_URL, PUBLIC_WEBSOCKET_AUTH_TOKEN } from "$app/env/public";
 
-  let connectionType: 'AI' | 'HUMAN' = $state('AI');
-  let isConnecting: boolean = $state(false);
+  let chatMode: ChatMode = $state("AI_CHAT");
+  let isAiGenerating: boolean = $state(false);
   let messages: ListableConversationMessageProps[] = $state([]);
   let showTypingIndicator: boolean = $state(false);
   let responderName: string = $state("GOV.UK AI");
-  let threadId = uuid();
-  let genesysClient: GenesysClient | null = null;
-  let orchestrator: OrchestratorClient | null = null;
 
-  const CONNECTING_MESSAGE_ID = "connecting-to-human-advisor";
+  const threadId = uuid();
+  let activeAiMessageId: string | null = null;
+  let activeAiText = "";
+  let typingTimeout: ReturnType<typeof setTimeout> | null = null;
 
-  const config = {
-    "Orchestrator URL": PUBLIC_CLIENT_WEBSOCKET_URL,
-    "Auth Token": PUBLIC_WEBSOCKET_AUTH_TOKEN
-  };
+  let isSendDisabled = $derived(chatMode === "AI_CHAT" && isAiGenerating);
 
-  const missingConfig = Object.entries(config)
-    .filter(([, value]) => !value)
-    .map(([name]) => name);
-
-  if (missingConfig.length > 0) {
-    console.warn(`Orchestrator configuration incomplete (${missingConfig.join(", ")} missing). AI Chat will not be available.`);
-  } else {
-    orchestrator = new OrchestratorClient(
-      PUBLIC_CLIENT_WEBSOCKET_URL as string,
-      PUBLIC_WEBSOCKET_AUTH_TOKEN as string
-    );
-  }
-
-  const handleAiMessage = async (userInput: string) => {
-    if (connectionType !== 'AI' || !orchestrator) return;
-
-    // Add user message to UI
-    messages = [...messages, {
-      message: await markdownToHtml(userInput),
-      isSelf: true,
-      id: uuid()
-    }];
-
-    responderName = "GOV.UK AI";
-
-    // Create the placeholder.
-    const aiMessageId = uuid();
-    let currentAiText = "";
-
-    messages = [...messages, {
-      message: "",
-      user: "GOV.UK AI",
-      isSelf: false,
-      id: aiMessageId
-    }];
-
-    await orchestrator.sendMessage(userInput, threadId, {
-
-      onChunk: async (chunk) => {
-        if (connectionType === 'AI') {
-          currentAiText += chunk;
-          const renderedHtml = await markdownToHtml(currentAiText);
-
-          messages = messages.map(m =>
-            m.id === aiMessageId ? { ...m, message: renderedHtml } : m
-          );
-        }
-      },
-
-      onResponse: async (response) => {
-        console.log("AI response finished.");
-        if (connectionType === 'AI') {
-          const finalHtml = await markdownToHtml(response);
-          messages = messages.map(m =>
-            m.id === aiMessageId ? { ...m, message: finalHtml } : m
-          );
-        }
-      },
-
-      onSignal: async (signal, payload) => {
-        if (signal === "initiate_live_handoff" || signal === "HUMAN_CHAT") {
-          await switchToHuman(payload);
-        }
-      },
-
-      onComplete: () => {
-        // No action needed for AI
-      },
-
-      onError: async (err) => {
-        console.error("Orchestrator error:", err);
-        const errorHtml = await markdownToHtml(`**Connection Error:** Unable to reach the AI service. Please try again later.`);
-        messages = messages.map(m =>
-          m.id === aiMessageId ? { ...m, message: errorHtml } : m
-        );
-      }
-    });
-  };
-
-  interface HandoffPayload {
-    websocketUrl?: string;
-    deploymentId?: string;
-    region?: string;
-    token?: string;
-  }
-
-  const switchToHuman = async (payload: unknown) => {
-    if (connectionType === 'HUMAN') return;
-
-    console.log("Switching to HUMAN mode", payload);
-    isConnecting = true;
-    connectionType = 'HUMAN';
-
-    // Add a system message
-    messages.push({
-      message: '', // keep blank to get default message
-      user: "System",
-      isSelf: false,
-      id: CONNECTING_MESSAGE_ID
-    });
-
-    const handoff = payload as HandoffPayload;
-    const websocketUrl = handoff.websocketUrl;
-    const deploymentKey = handoff.deploymentId;
-
-    console.log("Genesys Config:", { websocketUrl, deploymentKey, hasToken: !!handoff.token });
-
-    if (!websocketUrl || !deploymentKey) {
-        console.error("Missing Genesys configuration");
-        messages = messages.filter(m => m.id !== CONNECTING_MESSAGE_ID);
-        messages.push({
-            message: "Error: Genesys configuration missing. Cannot connect to human advisor.",
-            user: "System",
-            isSelf: false,
-            id: uuid()
-        });
-        isConnecting = false;
-        return;
+  const clearTypingTimer = () => {
+    if (typingTimeout) {
+      clearTimeout(typingTimeout);
+      typingTimeout = null;
     }
+  };
 
-    genesysClient = new GenesysClient({ websocketUrl, deploymentKey });
-
-    genesysClient.on("message", async (msg) => {
-      console.log("Genesys message event:", {
-        id: msg.id,
-        direction: msg.direction,
-        type: msg.type,
-        text: msg.text,
-        hasEvents: !!msg.events?.length
-      });
-
-      if (msg.text) {
-        if (msg.direction === "Inbound") {
-          console.log("Ignoring inbound message (echo)");
-          return;
-        }
-
-        console.log("Processing outbound message from advisor:", msg.text);
-
-        const newMessage: ListableConversationMessageProps = {
-          message: await markdownToHtml(msg.text),
-          user: msg.channel?.from?.nickname ?? "Advisor",
-          image: msg.channel?.from?.image ?? undefined,
-          isSelf: false,
-          id: msg.id ?? uuid()
-        };
-
-        messages = [
-          ...messages,
-          newMessage
-        ];
-
-        showTypingIndicator = false;
-      } else if (msg.type == "Event" && msg.events?.find((e) => e.eventType == "Typing")) {
-        console.log("Typing event received");
-        responderName = msg.channel?.from?.nickname ?? "Advisor";
-        showTypingIndicator = true;
-        const typingEvent = msg.events?.find((e) => e.eventType == "Typing");
-        if (typingEvent?.typing?.duration) {
-          setTimeout(() => { showTypingIndicator = false; }, typingEvent.typing.duration);
-        }
-      }
-    });
-
-    try {
-      console.log("Attempting to connect to Genesys WebSocket...");
-      await genesysClient.connect();
-      console.log("WebSocket connected. Configuring session...");
-
-      const sessionResponse = await genesysClient.configureSession(handoff.token);
-      console.log("Session configured:", sessionResponse);
-
-      if (!sessionResponse.connected) {
-        throw new Error("Session response indicated not connected");
-      }
-
-      console.log("Sending initial context message to advisor...");
-      genesysClient.sendMessage("User transferred from AI. Thread ID: " + threadId);
-      console.log("Initial message sent.");
-
-      messages = messages.map(m =>
-        m.id === CONNECTING_MESSAGE_ID
-        ? { ...m, message: "Connected to a human advisor." }
-        : m
-      );
-
-      isConnecting = false;
-      showTypingIndicator = false;
-    } catch (err) {
-      console.error("Failed to connect to Genesys:", err);
-      messages = messages.filter(m => m.id !== CONNECTING_MESSAGE_ID);
-      messages.push({
-        message: `Error: Failed to connect to a human advisor (${err instanceof Error ? err.message : 'Unknown error'}).`,
+  const appendSystemMessage = async (text: string) => {
+    messages = [
+      ...messages,
+      {
+        message: await markdownToHtml(text),
         user: "System",
         isSelf: false,
         id: uuid()
-      });
-      isConnecting = false;
+      }
+    ];
+  };
+
+  const createChatClient = (): ChatClient | null => {
+    const config = {
+      "WebSocket URL": PUBLIC_CLIENT_WEBSOCKET_URL,
+      "Auth Token": PUBLIC_WEBSOCKET_AUTH_TOKEN
+    };
+
+    const missingConfig = Object.entries(config)
+      .filter(([, value]) => !value)
+      .map(([name]) => name);
+
+    if (missingConfig.length > 0) {
+      console.warn(
+        `Chat configuration incomplete (${missingConfig.join(", ")} missing). Chat will not be available.`
+      );
+      return null;
     }
+
+    return new ChatClient(
+      PUBLIC_CLIENT_WEBSOCKET_URL as string,
+      PUBLIC_WEBSOCKET_AUTH_TOKEN as string,
+      {
+        onAiChunk: async (chunk) => {
+          if (chatMode !== "AI_CHAT" || !activeAiMessageId) return;
+
+          const targetId = activeAiMessageId;
+          activeAiText += chunk;
+          const textSnapshot = activeAiText;
+          const renderedHtml = await markdownToHtml(textSnapshot);
+
+          // Prevent stale async markdown renders from overwriting newer chunks
+          if (activeAiMessageId !== targetId || activeAiText !== textSnapshot) return;
+
+          messages = messages.map((m) =>
+            m.id === targetId ? { ...m, message: renderedHtml } : m
+          );
+        },
+
+        onAiResponse: async (fullText) => {
+          console.log("AI response finished.");
+          if (chatMode !== "AI_CHAT" || !activeAiMessageId) return;
+
+          const targetId = activeAiMessageId;
+          activeAiText = fullText; // Tells any in-flight onAiChunk render that it is now stale
+          const finalHtml = await markdownToHtml(fullText);
+
+          // Stop if an error or HUMAN_CHAT handoff happened while markdownToHtml was running
+          if (activeAiMessageId !== targetId) return;
+
+          messages = messages.map((m) =>
+            m.id === targetId ? { ...m, message: finalHtml } : m
+          );
+        },
+
+        onAiComplete: async () => {
+          if (activeAiMessageId && !activeAiText.trim()) {
+            const targetId = activeAiMessageId;
+            const fallbackHtml = await markdownToHtml(
+              "Sorry, I didn't receive a response in time. Please try asking again."
+            );
+
+            if (activeAiMessageId === targetId) {
+              messages = messages.map((m) =>
+                m.id === targetId ? { ...m, message: fallbackHtml } : m
+              );
+            }
+          }
+          activeAiMessageId = null;
+          activeAiText = "";
+          isAiGenerating = false;
+        },
+
+        onHumanMessage: async ({ text, agentName }) => {
+          clearTypingTimer();
+          showTypingIndicator = false;
+
+          const senderName = agentName || "Advisor";
+          responderName = senderName;
+
+          messages = [
+            ...messages,
+            {
+              message: await markdownToHtml(text),
+              user: senderName,
+              isSelf: false,
+              id: uuid()
+            }
+          ];
+        },
+
+        onStateChange: async ({ state, text }) => {
+          chatMode = state;
+          clearTypingTimer();
+          showTypingIndicator = false;
+
+          if (state === "HUMAN_CHAT") {
+            isAiGenerating = false;
+
+            // Remove empty AI placeholder if handoff triggered before any AI text streamed
+            if (activeAiMessageId && !activeAiText.trim()) {
+              messages = messages.filter((m) => m.id !== activeAiMessageId);
+            }
+            activeAiMessageId = null;
+            activeAiText = "";
+            responderName = "Advisor";
+
+            await appendSystemMessage(text || "You are now connected to a human advisor.");
+          } else if (state === "AI_CHAT") {
+            responderName = "GOV.UK AI";
+            await appendSystemMessage(
+              text || "The adviser has ended the chat. You are now reconnected with GOV.UK Chat."
+            );
+          }
+        },
+
+        onTyping: ({ agentName, typingIndicator }) => {
+          if (chatMode !== "HUMAN_CHAT") return;
+
+          responderName = agentName || "Advisor";
+          clearTypingTimer();
+
+          // Hide if Storm explicitly sends a stop/null indicator; otherwise show with a safety timeout
+          const isTyping =
+            typingIndicator !== null &&
+            typingIndicator !== "stopped" &&
+            typingIndicator !== "false";
+          showTypingIndicator = isTyping;
+
+          if (isTyping) {
+            typingTimeout = setTimeout(() => {
+              showTypingIndicator = false;
+            }, 6000);
+          }
+        },
+
+        onIdleTimeout: async () => {
+          clearTypingTimer();
+          showTypingIndicator = false;
+          await appendSystemMessage(
+            "Your connection was closed due to inactivity. Send a message whenever you're ready to reconnect."
+          );
+        },
+
+        onError: async (err) => {
+          console.error("ChatClient error:", err);
+          clearTypingTimer();
+          showTypingIndicator = false;
+          isAiGenerating = false;
+
+          const errorHtml = await markdownToHtml(
+            "**Connection Error:** Unable to reach the chat service. Please try again."
+          );
+
+          if (activeAiMessageId) {
+            const targetId = activeAiMessageId;
+            activeAiMessageId = null;
+            activeAiText = "";
+            messages = messages.map((m) =>
+              m.id === targetId ? { ...m, message: errorHtml } : m
+            );
+          } else {
+            messages = [
+              ...messages,
+              {
+                message: errorHtml,
+                user: "System",
+                isSelf: false,
+                id: uuid()
+              }
+            ];
+          }
+        }
+      }
+    );
+  };
+
+  const chatClient = createChatClient();
+
+  const handleAiMessage = async (userInput: string) => {
+    if (!chatClient || isAiGenerating) return;
+
+    isAiGenerating = true;
+    responderName = "GOV.UK AI";
+
+    messages = [
+      ...messages,
+      {
+        message: await markdownToHtml(userInput),
+        isSelf: true,
+        id: uuid()
+      }
+    ];
+
+    activeAiMessageId = uuid();
+    activeAiText = "";
+
+    messages = [
+      ...messages,
+      {
+        message: "",
+        user: "GOV.UK AI",
+        isSelf: false,
+        id: activeAiMessageId
+      }
+    ];
+
+    chatClient.sendMessage(userInput, threadId);
   };
 
   const handleHumanMessage = async (userInput: string) => {
-    if (isConnecting) return;
+    if (!chatClient) return;
 
-    messages.push({
-      message: await markdownToHtml(userInput),
-      isSelf: true,
-      id: uuid()
-    });
-    genesysClient?.sendMessage(userInput);
+    messages = [
+      ...messages,
+      {
+        message: await markdownToHtml(userInput),
+        isSelf: true,
+        id: uuid()
+      }
+    ];
+
+    chatClient.sendMessage(userInput, threadId);
   };
 
-  let sendMessageHandler: SendMessageHandler = $state((message) => {
-    if (connectionType === 'AI') {
+  const sendMessageHandler: SendMessageHandler = (message) => {
+    if (chatMode === "AI_CHAT") {
       handleAiMessage(message);
     } else {
       handleHumanMessage(message);
     }
-  });
+  };
 
   onMount(() => {
     (async () => {
-      messages.push({
-        message: await markdownToHtml("Hello! I'm the GOV.UK Onward Journey AI. How can I help you today?"),
-        user: "GOV.UK AI",
-        isSelf: false,
-        id: uuid()
-      });
+      messages = [
+        ...messages,
+        {
+          message: await markdownToHtml(
+            "Hello! I'm the GOV.UK Onward Journey AI. How can I help you today?"
+          ),
+          user: "GOV.UK AI",
+          isSelf: false,
+          id: uuid()
+        }
+      ];
     })();
 
     return () => {
-      genesysClient?.disconnect();
+      clearTypingTimer();
+      chatClient?.disconnect();
     };
   });
 </script>
 
 <main class="app-conversation-layout__main" id="main-content">
   <div class="app-conversation-layout__wrapper app-conversation-layout__width-restrictor">
-    <ConversationMessageContainer messages={messages} showTypingIndicator={showTypingIndicator} responderName={responderName}/>
-    <QuestionForm messageHandler={sendMessageHandler} disabled={isConnecting}/>
+    <ConversationMessageContainer
+      {messages}
+      {showTypingIndicator}
+      {responderName}
+    />
+    <QuestionForm
+      messageHandler={sendMessageHandler}
+      disabled={!chatClient}
+      sendDisabled={isSendDisabled}
+    />
   </div>
 </main>

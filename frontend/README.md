@@ -2,7 +2,7 @@
 
 This directory is a SvelteKit application that serves as an interface for the Onward Journey tool.
 
-Currently, this connects to an Orchestrator service which provides AI responses and can initiate a handoff to a human adviser via Genesys Web Messaging.
+Currently, this connects to an websocket service which provides AI responses.
 
 ## Developing
 

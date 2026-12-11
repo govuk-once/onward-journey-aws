@@ -1,7 +1,7 @@
 ## DATABASE SEEDING & TOOL ACCESS REGISTRY
 # Reads table definitions from seed_config.yaml to:
 # 1. Create and seed every uncommented table from its CSV in mock_data/ (rds_seeder
-#    only vectorises tables that define `columns.embedding` and `embedding_source_cols`).
+#    only vectorises tables that define `embedding_source_cols`).
 # 2. Build the per-table column allowlist passed to rds_tool via SEARCHABLE_TABLE_COLUMNS.
 
 locals {
@@ -17,13 +17,13 @@ locals {
   )
 
   # Maps each vectorised table exposed to rds_tool to its allowed SELECT columns:
-  # { "dept_contacts_v5" = ["department", "service_name", ...] }
+  # { "dept_contacts_v5" = ["department", "service", ...] }
   # Excludes plain-text tables and tables that omit `tool_access.rds_tool`.
   searchable_table_columns = try(
     {
       for table in local.seed_config.tables :
       table.name => table.tool_access.rds_tool
-      if can(table.columns.embedding) && try(length(table.embedding_source_cols), 0) > 0 && try(length(table.tool_access.rds_tool), 0) > 0
+      if try(length(table.embedding_source_cols), 0) > 0 && try(length(table.tool_access.rds_tool), 0) > 0
     },
     {}
   )

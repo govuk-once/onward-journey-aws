@@ -57,15 +57,15 @@ The **Government Department Contacts Store** (RDS PostgreSQL 17.6) is our primar
 We use a configuration-driven pipeline to manage the database schema and the ingestion of mock datasets.
 
 - **Mock Data Seeding (`rds_seeder`):** Managed via `infrastructure/services/seed_config.yaml`. This is used to wipe and repopulate mock CSV datasets (like department contacts) for PoC testing.
-  - **CSV to RDS:** To seed data, add a CSV into `mock_data/` and reference it in the `source_file` field of your table entry in the YAML.
+  - **CSV to RDS:** To seed data, add a CSV into `mock_data/` and reference it in the `source_file` field of your table entry in the YAML. CSV headers are strictly validated against the configured `columns` and `embedding_source_cols` before any database changes occur.
   - **Reset Logic:** The seeder is **destructive**. It uses `DROP TABLE ... CASCADE` to ensure the table state exactly matches the CSV file.
 - **Database Initialisation (`rds_init`):** Managed via `infrastructure/services/kb_config.yaml`. This ensures that the database environment is correctly provisioned:
   - **Extensions:** Installs `pgvector`.
   - **Users:** Idempotently creates the `rds_readonly_dept_contacts` SQL user used by the Search Tool.
-  - **Security:** Enables AWS IAM token authentication for the rds_readonly_dept_contacts user.
+  - **Security:** Enables AWS IAM token authentication for the `rds_readonly_dept_contacts` user.
   - **Tables:** Ensures tables used for KB syncs exist without risking data loss. It uses `CREATE TABLE IF NOT EXISTS`.
 - **Flexible Primary Keys:** By default, tables are created with a `SERIAL PRIMARY KEY` called `id`. However, you can define your own natural primary key (e.g., `kb_identifier`) in the column list to ensure idempotency and prevent duplicates.
-- **Automatic Vectorisation:** If a table defines an `embedding` column and `embedding_source_cols`, the respective Lambda will automatically call Bedrock Titan v2 to generate vectors (for the seeder) or provision the correct vector types (for RDS init).
+- **Automatic Vectorisation:** Vectorisation is driven by `embedding_source_cols`. When non-empty `embedding_source_cols` are configured (and reference valid declared columns and CSV headers), `rds_seeder` automatically adds an `embedding VECTOR(1024)` column and calls Amazon Bedrock Titan v2 to generate embeddings from those source columns. Tables with omitted, empty, or null/none `embedding_source_cols` remain plain text without calling Bedrock.
 - **Automatic Triggers:** Terraform monitors YAML configs, Lambda code, and mock CSV files. Any change will automatically trigger the appropriate Lambda (`rds_seeder` for mock data, `rds_init` for RDS infra and user sync).
 
 ### 6. Managing the Read-Only User

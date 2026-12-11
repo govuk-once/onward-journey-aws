@@ -5,10 +5,11 @@
 # from `infrastructure/services/mock_data/<source_file>`.
 #
 # Key fields:
-# - `columns`: PostgreSQL column definitions (`id SERIAL PRIMARY KEY` is added automatically).
-# - `embedding_source_cols` (optional): Requires `embedding: "VECTOR(1024)"` in `columns`.
-#   `rds_seeder` concatenates these columns at write-time to generate Titan v2 embeddings.
-#   Omit both to keep a table as plain text without calling Bedrock.
+# - `columns`: CSV-backed PostgreSQL column definitions (`id SERIAL PRIMARY KEY` is added
+#   automatically). Do not declare `embedding` here.
+# - `embedding_source_cols` (optional): Adds an `embedding VECTOR(1024)` column automatically
+#   and concatenates these CSV columns at write-time to generate Titan v2 embeddings.
+#   Omit (or leave empty) to keep a table as plain text without calling Bedrock.
 # - `tool_access` (optional): Maps each Lambda tool name to the exact columns it may SELECT.
 #   Omit a tool from `tool_access` (or omit `tool_access` entirely) to keep the table
 #   inaccessible to that tool.
@@ -16,8 +17,9 @@
 tables:
   # ----------------------------------------------------------------------------
   # Example 1: Vectorised table with different column scopes per tool
-  # - `embedding_source_cols` includes RAG-tuning fields (`topic`, `tags`) for better recall,
-  #   while excluding opaque IDs (`phone_number`, `live_chat_identifier`) that add noise.
+  # - `embedding_source_cols` triggers `embedding VECTOR(1024)` creation and includes
+  #   RAG-tuning fields (`topic`, `tags`) for better recall, while excluding opaque IDs
+  #   (`phone_number`, `live_chat_identifier`) that add noise.
   # - `tool_access` grants `rds_tool` contact/routing columns (hiding `tags` and `embedding`),
   #   while restricting a future `kb_tool` strictly to external KB lookup fields.
   # ----------------------------------------------------------------------------
@@ -33,7 +35,6 @@ tables:
   #     phone_number: "TEXT"
   #     live_chat_identifier: "TEXT"
   #     knowledge_base_identifier: "TEXT"
-  #     embedding: "VECTOR(1024)"
   #   embedding_source_cols:
   #     - "department"
   #     - "service"
@@ -54,7 +55,7 @@ tables:
 
   # ----------------------------------------------------------------------------
   # Example 2: Plain-text table (no vectorisation) scoped to a non-vector tool
-  # - Omitting `embedding` and `embedding_source_cols` seeds the CSV as standard SQL rows.
+  # - Omitting `embedding_source_cols` seeds the CSV as standard SQL rows with no vector column.
   # - Exposing only `memory_tool` keeps this table invisible to `rds_tool`.
   # - Omitting `tool_access` altogether creates an internal-only table (e.g. for SQL JOINs).
   # ----------------------------------------------------------------------------
@@ -84,7 +85,6 @@ tables:
       phone_number: "TEXT"
       live_chat_identifier: "TEXT"
       knowledge_base_identifier: "TEXT"
-      embedding: "VECTOR(1024)"
     embedding_source_cols:
       - "department"
       - "service"

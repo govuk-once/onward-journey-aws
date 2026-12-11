@@ -1,4 +1,4 @@
-department,service_name,topic,tags,description,user_type,phone_number,live_chat_identifier,knowledge_base_identifier
+department,service,topic,tags,info,user_type,phone_number,live_chat_identifier,knowledge_base_identifier
 HM Passport Office,Passport Renewal Tracking,Status Updates,tracking;status;renewal,Check the progress of a submitted passport application.,Citizen,0300 222 0000,,
 HMRC,Self Assessment Support,Tax Filing,tax;self-assessment;deadline,Help with filing annual tax returns and technical portal support.,Citizen,0300 200 3310,,
 DVLA,Driver,Driver Services,driving-licence;provisional-licence;licence-application;licence-renewal;medical-conditions;share-licence;check-licence;driving-test;theory-test;driver-enquiries,"Enquiries about driving licences and applications, renewals, photo updates, driving and medical conditions, viewing or sharing your driving licence details, checking someone's driving licence, and practical or theory driving tests.",Citizen,0300 790 6801,dvla-driver-001,

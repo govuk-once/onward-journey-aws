@@ -18,24 +18,42 @@ from utils.aws import get_bedrock_client
 logger = logging.getLogger()
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 
+
 def get_embedding(bedrock_client, text):
     """
     Invokes the Amazon Titan Text Embeddings v2 model via Bedrock.
     Returns a 1024-dimension numerical vector for the provided text.
     """
-    body = json.dumps({
-        "inputText": text,
-        "dimensions": 1024,
-        "normalize": True
-    })
+    body = json.dumps({"inputText": text, "dimensions": 1024, "normalize": True})
 
     response = bedrock_client.invoke_model(
         body=body,
         modelId="amazon.titan-embed-text-v2:0",
         contentType="application/json",
-        accept="application/json"
+        accept="application/json",
     )
     return json.loads(response.get("body").read())["embedding"]
+
+
+def validate_csv_headers(
+    fieldnames: list[str] | None,
+    table_conf: dict,
+    target_file: str,
+) -> None:
+    """Validates that the CSV header contains all columns required by the table config."""
+    csv_headers = set(fieldnames or [])
+    expected_cols = {
+        name for name in table_conf["columns"].keys() if name != "embedding"
+    }
+    embed_cols = set(table_conf.get("embedding_source_cols", []))
+    required_cols = expected_cols | embed_cols
+
+    missing_cols = sorted(required_cols - csv_headers)
+    if missing_cols:
+        raise ValueError(
+            f"CSV '{target_file}' is missing columns required by "
+            f"seed_config.yaml for table '{table_conf['name']}': {missing_cols}"
+        )
 
 
 def lambda_handler(event, context):
@@ -61,7 +79,9 @@ def lambda_handler(event, context):
     target_table = event.get("table_name")
 
     if not target_table or not target_file:
-        raise Exception("Missing mandatory 'table_name' or 'file_name' in event payload.")
+        raise Exception(
+            "Missing mandatory 'table_name' or 'file_name' in event payload."
+        )
 
     # Load the master configuration provided by Terraform as a JSON string
     db_config_raw = os.environ.get("DB_CONFIG")
@@ -118,6 +138,10 @@ def lambda_handler(event, context):
         lines = s3_res["Body"].read().decode("utf-8-sig").splitlines()
         reader = csv.DictReader(lines)
 
+        lines = s3_res["Body"].read().decode("utf-8-sig").splitlines()
+        reader = csv.DictReader(lines)
+        validate_csv_headers(reader.fieldnames, table_conf, target_file)
+
         # 3. DYNAMIC INGESTION & EMBEDDING
         embed_cols = table_conf.get("embedding_source_cols", [])
 
@@ -127,7 +151,8 @@ def lambda_handler(event, context):
             # 'embedding' is excluded here as it is calculated via Bedrock below
             params = {
                 name: (row.get(name) if row.get(name) != "" else None)
-                for name in columns.keys() if name != "embedding"
+                for name in columns.keys()
+                if name != "embedding"
             }
 
             # Semantic Embedding Logic
@@ -140,11 +165,13 @@ def lambda_handler(event, context):
                 try:
                     # Invoke Bedrock to generate a 1024-dimension vector
                     vector = get_embedding(bedrock, text_to_embed)
-                     # pgvector explicitly requires square brackets [val1, val2, ...] -
-                     # Do not pass the raw Python list, as standard Postgres arrays use {} and will crash
+                    # pgvector explicitly requires square brackets [val1, val2, ...] -
+                    # Do not pass the raw Python list, as standard Postgres arrays use {} and will crash
                     params["emb"] = "[" + ",".join(map(str, vector)) + "]"
                 except Exception as e:
-                    logger.error(f"ERROR: Failed to generate embedding for row {i} in {target_table}: {e}")
+                    logger.error(
+                        f"ERROR: Failed to generate embedding for row {i} in {target_table}: {e}"
+                    )
                     continue
 
             # Build Dynamic INSERT statement based on the active parameter map
@@ -162,8 +189,14 @@ def lambda_handler(event, context):
 
         # Commit all successfully processed rows
         conn.run("COMMIT")
-        logger.info(f"Ingestion complete for {target_table}. Total rows processed: {rows_processed}")
-        return {"status": "success", "table": target_table, "rows_processed": rows_processed}
+        logger.info(
+            f"Ingestion complete for {target_table}. Total rows processed: {rows_processed}"
+        )
+        return {
+            "status": "success",
+            "table": target_table,
+            "rows_processed": rows_processed,
+        }
 
     except Exception as e:
         # Roll back the transaction if any row or embedding call fails

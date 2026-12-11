@@ -1,7 +1,12 @@
 /**
- * PURPOSE: Knowledge Base Synchronisation Pipeline Lambdas.
+ * PURPOSE: Knowledge Base Synchronisation Pipeline Lambdas (DORMANT).
  * Handles metadata checks, article fetching, embedding generation, database upserts,
  * and cleanup tasks for the KB sync workflow.
+ *
+ * TODO: This replication pipeline is currently dormant and likely to be superseded
+ * by an on-demand tool that queries external KBs via API using `knowledge_base_identifier`
+ * (resolved via Parameter Store + Secrets Manager). Only revisit if replicating KBs
+ * into RDS becomes required again.
  */
 
 locals {
@@ -21,6 +26,15 @@ locals {
     }
 
     # 2. Check Sync Metadata (VPC DB Access)
+
+    # Dormant placeholder: CONTACTS_TABLE_NAME is set to "DISABLED_KB_SYNC" because
+    # this pipeline is not in active use.
+
+    # TODO: Before re-enabling, decouple KB sync from the contact-table seeding
+    # lifecycle (use a dedicated KB source/sync config rather than relying on
+    # contact-table config/seeding), and update check_kb_meta / fetch_articles to
+    # load credentials via Parameter Store + Secrets Manager instead of ENV_PREFIX paths.
+
     check_sync_meta = {
       function_name = "${var.environment}-kb-sync-check-sync-meta"
       archive_path  = data.archive_file.kb_sync_check_sync_meta_zip.output_path
@@ -30,7 +44,7 @@ locals {
       timeout       = 30
       in_vpc        = true
       env_vars = {
-        CONTACTS_TABLE_NAME  = local.active_contacts_table
+        CONTACTS_TABLE_NAME  = "DISABLED_KB_SYNC"
         DB_HOST              = aws_db_instance.dept_contacts_metadata.address
         DB_NAME              = aws_db_instance.dept_contacts_metadata.db_name
         DB_USER              = "rds_readonly_dept_contacts"

@@ -33,7 +33,7 @@
         {:else}
           <span class="app-c-conversation-message__loading-text">
             {#if user === 'System'}
-              Connecting you to a human advisor
+              Connecting you to a human adviser
             {:else if user === 'GOV.UK Chat'}
               Thinking
             {:else}

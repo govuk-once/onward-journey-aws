@@ -115,7 +115,7 @@
           clearTypingTimer();
           showTypingIndicator = false;
 
-          const senderName = agentName || "Advisor";
+          const senderName = agentName || "Adviser";
           responderName = senderName;
 
           messages = [
@@ -143,9 +143,9 @@
             }
             activeAiMessageId = null;
             activeAiText = "";
-            responderName = "Advisor";
+            responderName = "Adviser";
 
-            await appendSystemMessage(text || "You are now connected to a human advisor.");
+            await appendSystemMessage(text || "You are now connected to a human adviser.");
           } else if (state === "AI_CHAT") {
             responderName = "GOV.UK Chat";
             await appendSystemMessage(
@@ -157,7 +157,7 @@
         onTyping: ({ agentName, typingIndicator }) => {
           if (chatMode !== "HUMAN_CHAT") return;
 
-          responderName = agentName || "Advisor";
+          responderName = agentName || "Adviser";
           clearTypingTimer();
 
           // Hide if Storm explicitly sends a stop/null indicator; otherwise show with a safety timeout

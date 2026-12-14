@@ -51,7 +51,7 @@
             class="app-c-blue-button govuk-button app-c-blue-button--question-form"
             disabled={isSubmitBlocked}
           >
-            Start
+            Send
           </button>
         </div>
       </div>

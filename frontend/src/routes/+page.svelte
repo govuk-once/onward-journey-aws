@@ -13,8 +13,7 @@
   let isAiGenerating: boolean = $state(false);
   let messages: ListableConversationMessageProps[] = $state([]);
   let showTypingIndicator: boolean = $state(false);
-  let responderName: string = $state("GOV.UK AI");
-
+  let responderName: string = $state("GOV.UK Chat");
   const threadId = uuid();
   let activeAiMessageId: string | null = null;
   let activeAiText = "";
@@ -148,7 +147,7 @@
 
             await appendSystemMessage(text || "You are now connected to a human advisor.");
           } else if (state === "AI_CHAT") {
-            responderName = "GOV.UK AI";
+            responderName = "GOV.UK Chat";
             await appendSystemMessage(
               text || "The adviser has ended the chat. You are now reconnected with GOV.UK Chat."
             );
@@ -222,7 +221,7 @@
     if (!chatClient || isAiGenerating) return;
 
     isAiGenerating = true;
-    responderName = "GOV.UK AI";
+    responderName = "GOV.UK Chat";
 
     messages = [
       ...messages,
@@ -240,7 +239,7 @@
       ...messages,
       {
         message: "",
-        user: "GOV.UK AI",
+        user: "GOV.UK Chat",
         isSelf: false,
         id: activeAiMessageId
       }
@@ -278,10 +277,11 @@
         ...messages,
         {
           message: await markdownToHtml(
-            "Hello! I'm the GOV.UK Onward Journey AI. How can I help you today?"
+            "Hi, I'm GOV.UK Chat 👋. I use AI to help you find what you need on GOV.UK."
           ),
-          user: "GOV.UK AI",
+          user: "GOV.UK Chat",
           isSelf: false,
+          footerText: "Messages will be saved for 30 days.",
           id: uuid()
         }
       ];

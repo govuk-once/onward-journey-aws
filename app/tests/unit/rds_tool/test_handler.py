@@ -212,3 +212,54 @@ class TestSearchableTableColumnsValidation:
         )
         with pytest.raises(ValueError, match="Invalid SQL column identifier"):
             _load_searchable_table_columns()
+
+class TestAuditLogPIISanitisation:
+
+    def test_lambda_handler_logs_query_length_without_raw_query_text(
+        self, mock_bedrock, mock_db_conn, caplog
+    ):
+        mock_db_conn.run.return_value = []
+        secret_query = "My name is Jane Doe and my NI number is QQ123456C"
+        event = {
+            "query": secret_query,
+            "kb_identifier": "hmrc-tax",
+            "thread_id": "thread-123",
+            "actor_id": "actor-amplify-dev",
+        }
+        context = _make_gateway_context("ab-rds-search-tool___query_knowledge_base")
+
+        with caplog.at_level("INFO"):
+            lambda_handler(event, context)
+
+        assert "Jane Doe" not in caplog.text
+        assert "QQ123456C" not in caplog.text
+        assert f'"query_length": {len(secret_query)}' in caplog.text
+        assert '"kb_identifier": "hmrc-tax"' in caplog.text
+        assert '"thread_id": "thread-123"' in caplog.text
+        assert '"actor_id": "actor-amplify-dev"' in caplog.text
+
+        # Verify every emitted RDS log record carries both identifiers
+        rds_records = [r for r in caplog.records if "GATEWAY EVENT" in r.message or "RESOLVED METHOD" in r.message]
+        assert len(rds_records) == 2
+        for record in rds_records:
+            assert "thread_id=thread-123" in record.message
+            assert "actor_id=actor-amplify-dev" in record.message
+
+    def test_missing_kb_identifier_error_log_includes_thread_and_actor_ids(
+        self, mock_bedrock, mock_db_conn, caplog
+    ):
+        event = {
+            "query": "renew photocard",
+            "thread_id": "thread-err-456",
+            "actor_id": "actor-branch-2",
+        }
+        context = _make_gateway_context("ab-rds-search-tool___query_knowledge_base")
+
+        with caplog.at_level("INFO"):
+            result = lambda_handler(event, context)
+
+        assert result == {"error": "kb_identifier is required"}
+        error_records = [r for r in caplog.records if r.levelname == "ERROR"]
+        assert len(error_records) == 1
+        assert "thread_id=thread-err-456" in error_records[0].message
+        assert "actor_id=actor-branch-2" in error_records[0].message

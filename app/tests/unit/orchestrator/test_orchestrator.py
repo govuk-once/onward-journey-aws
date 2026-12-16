@@ -204,7 +204,7 @@ class TestWebSocketStreaming:
 @pytest.mark.asyncio
 class TestOrchestratorAuditLogging:
     @patch("app.agentcore.orchestrator.orchestrator.graph_app.astream")
-    async def test_all_lifecycle_and_tool_logs_include_trace_ids_without_pii(
+    async def test_all_info_lifecycle_and_tool_logs_include_trace_ids_without_pii(
         self, mock_astream, caplog
     ):
         pii_user_message = "My name is Jane Doe, NI QQ123456C, phone 07700900123"
@@ -251,7 +251,7 @@ class TestOrchestratorAuditLogging:
 
         with (
             patch("socket.create_connection"),
-            caplog.at_level(logging.DEBUG, logger="bedrock_agentcore.app"),
+            caplog.at_level(logging.INFO, logger="bedrock_agentcore.app"),
         ):
             frames = [json.loads(frame) async for frame in entry_func(event)]
 
@@ -261,7 +261,7 @@ class TestOrchestratorAuditLogging:
         records = [r for r in caplog.records if r.name == "bedrock_agentcore.app"]
         assert len(records) >= 6
 
-        # Every emitted orchestrator log line (including check_connection) must carry both IDs
+        # Every emitted INFO log line (including check_connection) must carry both IDs
         for record in records:
             msg = record.getMessage()
             assert "thread_id=thread-session-777" in msg, f"Missing thread_id in: {msg}"
@@ -274,10 +274,59 @@ class TestOrchestratorAuditLogging:
         assert f"🤖 FINAL AI RESPONSE length={len(pii_ai_reply)}" in full_log_text
         assert "Execution finished successfully" in full_log_text
 
-        # Zero PII leaked even at DEBUG level
+        # Zero PII leaked at INFO level
         assert "Jane Doe" not in full_log_text
         assert "QQ123456C" not in full_log_text
         assert "07700900123" not in full_log_text
+
+    @patch("app.agentcore.orchestrator.orchestrator.check_connection")
+    @patch("app.agentcore.orchestrator.orchestrator.graph_app.astream")
+    async def test_debug_logs_include_trace_ids(
+        self, mock_astream, _mock_conn, caplog
+    ):
+        tool_result_msg = ToolMessage(
+            content="Department contact details for DVLA",
+            name="query_department_database",
+            tool_call_id="tc-1",
+            id="msg-tool-res-1",
+        )
+        ai_text_chunk = AIMessageChunk(
+            content="Call DVLA on 0300 790 6801.",
+            id="msg-ai-1",
+        )
+
+        async def fake_stream(*_, **__):
+            yield (tool_result_msg, {"langgraph_node": "execute_tools"})
+            yield (ai_text_chunk, {"langgraph_node": "chatbot"})
+
+        mock_astream.side_effect = fake_stream
+
+        event = {
+            "body": json.dumps({
+                "message": "DVLA phone number",
+                "thread_id": "thread-dbg-1",
+                "actor_id": "actor-dbg-2",
+            })
+        }
+
+        with caplog.at_level(logging.DEBUG, logger="bedrock_agentcore.app"):
+            async for _ in entry_func(event):
+                pass
+
+        debug_records = [
+            r
+            for r in caplog.records
+            if r.name == "bedrock_agentcore.app" and r.levelno == logging.DEBUG
+        ]
+        assert len(debug_records) == 2
+
+        debug_messages = [r.getMessage() for r in debug_records]
+        for msg in debug_messages:
+            assert "thread_id=thread-dbg-1" in msg
+            assert "actor_id=actor-dbg-2" in msg
+
+        assert any("📥 TOOL RESULT preview: tool=query_department_database" in m for m in debug_messages)
+        assert any("🤖 FINAL AI RESPONSE text=Call DVLA on 0300 790 6801." in m for m in debug_messages)
 
     @patch("app.agentcore.orchestrator.orchestrator.check_connection")
     @patch("app.agentcore.orchestrator.orchestrator.graph_app.astream")

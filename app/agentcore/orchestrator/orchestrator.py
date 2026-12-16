@@ -357,6 +357,13 @@ async def orchestrator_entrypoint(event):
                         thread_id,
                         actor_id,
                     )
+                    logger.debug(
+                        "📥 TOOL RESULT preview: tool=%s | content=%s... | thread_id=%s | actor_id=%s",
+                        tool_name,
+                        result_str[:200],
+                        thread_id,
+                        actor_id,
+                    )
                     logged_tool_ids.add(msg_id)
 
             # --- WEBSOCKET TEXT PUSH LOGIC & ACCUMULATION ---
@@ -379,12 +386,18 @@ async def orchestrator_entrypoint(event):
                         else:
                             yield chunk_frame  # Console fallback
 
-        # Log response length without dumping response content (protects user PII)
+        # Log response text without fully dumping it at INFO level
         if final_response_text:
             clean_log_text = final_response_text.strip().replace("\n", " ")
             logger.info(
                 "🤖 FINAL AI RESPONSE length=%d | thread_id=%s | actor_id=%s",
                 len(clean_log_text),
+                thread_id,
+                actor_id,
+            )
+            logger.debug(
+                "🤖 FINAL AI RESPONSE text=%s | thread_id=%s | actor_id=%s",
+                clean_log_text,
                 thread_id,
                 actor_id,
             )
@@ -395,13 +408,13 @@ async def orchestrator_entrypoint(event):
             actor_id,
         )
     except Exception as e:
-      logger.error(
-          "Orchestrator execution failed | thread_id=%s | actor_id=%s | error=%s",
-          thread_id,
-          actor_id,
-          type(e).__name__,
-      )
-      raise
+        logger.error(
+            "Orchestrator execution failed | thread_id=%s | actor_id=%s | error=%s",
+            thread_id,
+            actor_id,
+            type(e).__name__,
+        )
+        raise
     finally:
         # --- Cleanly Teardown Worker Queue Even On Exception ---
         if apigw_client and connection_id and consumer_task:

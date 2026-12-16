@@ -1,7 +1,6 @@
 import pytest
 import asyncio
 import json
-import os
 from unittest.mock import patch, AsyncMock
 import logging
 

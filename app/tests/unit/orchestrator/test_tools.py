@@ -158,11 +158,15 @@ class TestMCPTools:
         assert "actor_id=actor-err-111" in caplog.text
         assert "QQ123456C" not in caplog.text
 
-    async def test_returns_error_string_when_mcp_gateway_fails(self, mock_mcp_session):
-        mock_mcp_session.call_tool.side_effect = Exception("Connection timed out")
+    async def test_returns_error_string_when_mcp_gateway_fails(self, mock_mcp_session, caplog):
+      mock_mcp_session.call_tool.side_effect = TimeoutError("Secret endpoint details")
+      config = {"configurable": {"thread_id": "t-exc-1", "actor_id": "a-exc-2"}}
 
-        result = await query_department_database.ainvoke(
-            {"query": "passports"}, config={"configurable": {}}
-        )
+      with caplog.at_level(logging.ERROR, logger="bedrock_agentcore.app"):
+          result = await query_department_database.ainvoke({"query": "passports"}, config=config)
 
-        assert result == "ERROR: Gateway call failed: Connection timed out"
+      assert result == "ERROR: Gateway call failed: Secret endpoint details"
+      assert "GATEWAY EXCEPTION" in caplog.text
+      assert "thread_id=t-exc-1" in caplog.text
+      assert "actor_id=a-exc-2" in caplog.text
+      assert "error=TimeoutError" in caplog.text

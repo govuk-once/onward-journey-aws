@@ -278,3 +278,35 @@ class TestOrchestratorAuditLogging:
         assert "Jane Doe" not in full_log_text
         assert "QQ123456C" not in full_log_text
         assert "07700900123" not in full_log_text
+
+    @patch("app.agentcore.orchestrator.orchestrator.check_connection")
+    @patch("app.agentcore.orchestrator.orchestrator.graph_app.astream")
+    async def test_logs_trace_ids_without_pii_and_reraises_on_stream_failure(
+        self, mock_astream, _mock_conn, caplog
+    ):
+        async def failing_stream(*_, **__):
+            raise RuntimeError("Upstream failure echoing PII QQ123456C")
+            yield  # pragma: no cover - marks function as an async generator
+
+        mock_astream.side_effect = failing_stream
+
+        event = {
+            "body": json.dumps({
+                "message": "Help",
+                "thread_id": "thread-crash-500",
+                "actor_id": "actor-amplify-err",
+            })
+        }
+
+        with (
+            caplog.at_level(logging.ERROR, logger="bedrock_agentcore.app"),
+            pytest.raises(RuntimeError),
+        ):
+            async for _ in entry_func(event):
+                pass
+
+        assert (
+            "Orchestrator execution failed | thread_id=thread-crash-500 | actor_id=actor-amplify-err | error=RuntimeError"
+            in caplog.text
+        )
+        assert "QQ123456C" not in caplog.text

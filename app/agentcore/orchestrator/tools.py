@@ -174,8 +174,8 @@ async def crm_live_chat_tools(method: str, live_chat_identifier: str, reason: st
     'summary' should be a 2-3 sentence Briefing Note from long-term memory.
     'reason' should be a short explanation for the handoff.
     'method' MUST be exactly one of:
-- 'check_chat_availability': Use this first to see if agents are online.
-- 'connect_to_live_chat': Use this ONLY after the user agrees to connect.
+    - 'check_chat_availability': Use this first to see if agents are online.
+    - 'connect_to_live_chat': Use this ONLY after the user agrees to connect.
     """
     thread_id, actor_id = _get_trace_ids(config)
 

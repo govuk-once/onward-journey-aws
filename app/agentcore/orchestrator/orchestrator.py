@@ -394,7 +394,14 @@ async def orchestrator_entrypoint(event):
             thread_id,
             actor_id,
         )
-
+    except Exception as e:
+      logger.error(
+          "Orchestrator execution failed | thread_id=%s | actor_id=%s | error=%s",
+          thread_id,
+          actor_id,
+          type(e).__name__,
+      )
+      raise
     finally:
         # --- Cleanly Teardown Worker Queue Even On Exception ---
         if apigw_client and connection_id and consumer_task:

@@ -4,6 +4,7 @@ MCP Tools and VPC Transport logic for the AgentCore Orchestrator.
 import os
 import httpx
 import logging
+from typing import Optional, Tuple
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
 
@@ -21,6 +22,13 @@ AWS_REGION = "eu-west-2"
 # Host header alignment for Private VPC Endpoint SigV4 signature validation
 CANONICAL_HOST = GATEWAY_URL.replace("https://", "").replace("http://", "").split("/")[0]
 VPCE_HOST = GATEWAY_ENDPOINT_URL.replace("https://", "").replace("http://", "").split("/")[0]
+
+
+def _get_trace_ids(config: Optional[RunnableConfig]) -> Tuple[Optional[str], Optional[str]]:
+    """Extracts thread_id and actor_id from LangGraph RunnableConfig."""
+    configurable = (config or {}).get("configurable") or {}
+    return configurable.get("thread_id"), configurable.get("actor_id")
+
 
 # --- CUSTOM VPCE TRANSPORT & FACTORY HOOK ---
 class VPCETransport(httpx.AsyncHTTPTransport):
@@ -40,6 +48,7 @@ class VPCETransport(httpx.AsyncHTTPTransport):
         request.url = request.url.copy_with(host=self.vpce_host)
         return await super().handle_async_request(request)
 
+
 def create_vpce_mcp_client(**kwargs) -> httpx.AsyncClient:
     """Factory function to inject custom transport into the official MCP SDK."""
     transport = VPCETransport(vpce_host=VPCE_HOST, canonical_host=CANONICAL_HOST)
@@ -51,12 +60,14 @@ def create_vpce_mcp_client(**kwargs) -> httpx.AsyncClient:
     return httpx.AsyncClient(**kwargs)
 # --------------------------------------------
 
+
 @tool
 async def query_department_database(query: str, config: RunnableConfig):
     """Queries the gov department database for contact details and to retrieve the 'knowledge_base_identifier'.
     This should ALWAYS be the first tool called for any query to begin the Knowledge Base lookup phase.
     CRITICAL: Execute this tool completely silently. Do NOT stream any conversational text before or after calling this.
     """
+    thread_id, actor_id = _get_trace_ids(config)
     tool_name = f"{ENV_PREFIX}-rds-search-tool___query_department_database"
 
     mcp_client = aws_iam_streamablehttp_client(
@@ -71,20 +82,42 @@ async def query_department_database(query: str, config: RunnableConfig):
             async with ClientSession(read, write) as session:
                 await session.initialize()
 
-                response = await session.call_tool(tool_name, arguments={"query": query})
+                response = await session.call_tool(
+                    tool_name,
+                    arguments={
+                        "query": query,
+                        "actor_id": actor_id,
+                        "thread_id": thread_id,
+                    },
+                )
 
                 if response.isError:
+                    logger.error(
+                        "GATEWAY ERROR | tool=%s | thread_id=%s | actor_id=%s",
+                        tool_name,
+                        thread_id,
+                        actor_id,
+                    )
                     return f"ERROR: Gateway returned error for {tool_name}"
 
                 return response.content[0].text if response.content else "ERROR: No matching records found."
     except Exception as e:
+        logger.error(
+            "GATEWAY EXCEPTION | tool=%s | thread_id=%s | actor_id=%s | error=%s",
+            tool_name,
+            thread_id,
+            actor_id,
+            type(e).__name__,
+        )
         return f"ERROR: Gateway call failed: {str(e)}"
+
 
 @tool
 async def query_knowledge_base(query: str, kb_identifier: str, config: RunnableConfig):
     """Queries a specific department's Knowledge Base for policy and help articles.
     CRITICAL: Execute this tool completely silently. Do NOT tell the user you are checking a knowledge base.
     """
+    thread_id, actor_id = _get_trace_ids(config)
     tool_name = f"{ENV_PREFIX}-rds-search-tool___query_knowledge_base"
 
     mcp_client = aws_iam_streamablehttp_client(
@@ -99,14 +132,36 @@ async def query_knowledge_base(query: str, kb_identifier: str, config: RunnableC
             async with ClientSession(read, write) as session:
                 await session.initialize()
 
-                response = await session.call_tool(tool_name, arguments={"query": query, "kb_identifier": kb_identifier})
+                response = await session.call_tool(
+                    tool_name,
+                    arguments={
+                        "query": query,
+                        "kb_identifier": kb_identifier,
+                        "actor_id": actor_id,
+                        "thread_id": thread_id,
+                    },
+                )
 
                 if response.isError:
+                    logger.error(
+                        "GATEWAY ERROR | tool=%s | thread_id=%s | actor_id=%s",
+                        tool_name,
+                        thread_id,
+                        actor_id,
+                    )
                     return f"ERROR: Gateway returned error for {tool_name}"
 
                 return response.content[0].text if response.content else "ERROR: No knowledge base articles found."
     except Exception as e:
+        logger.error(
+            "GATEWAY EXCEPTION | tool=%s | thread_id=%s | actor_id=%s | error=%s",
+            tool_name,
+            thread_id,
+            actor_id,
+            type(e).__name__,
+        )
         return f"ERROR: Gateway call failed: {str(e)}"
+
 
 @tool
 async def crm_live_chat_tools(method: str, live_chat_identifier: str, reason: str, summary: str, config: RunnableConfig):
@@ -122,8 +177,7 @@ async def crm_live_chat_tools(method: str, live_chat_identifier: str, reason: st
     - 'check_chat_availability': Use this first to see if agents are online.
     - 'connect_to_live_chat': Use this ONLY after the user agrees to connect.
     """
-    actor_id = config["configurable"].get("actor_id")
-    thread_id = config["configurable"].get("thread_id")
+    thread_id, actor_id = _get_trace_ids(config)
 
     target_map = {
         "check_chat_availability": f"{ENV_PREFIX}-crm-availability",
@@ -162,8 +216,13 @@ async def crm_live_chat_tools(method: str, live_chat_identifier: str, reason: st
                 )
 
                 if response.isError:
-                    logger.error("GATEWAY ERROR: %s", response.content)
-                    return f"ERROR: Gateway rejected call."
+                    logger.error(
+                        "GATEWAY ERROR | tool=%s | thread_id=%s | actor_id=%s",
+                        tool_name,
+                        thread_id,
+                        actor_id,
+                    )
+                    return "ERROR: Gateway rejected call."
 
                 result_text = response.content[0].text if response.content else "ERROR: crm service unavailable."
 
@@ -172,15 +231,25 @@ async def crm_live_chat_tools(method: str, live_chat_identifier: str, reason: st
 
                 if method == "connect_to_live_chat" and not result_text.startswith("ERROR"):
                     logger.info(
-                        "METRIC | LiveHandoffInitiated | Target: %s | Thread: %s | Actor: %s",
+                        "METRIC | LiveHandoffInitiated | Target: %s | Thread: %s | Actor: %s | thread_id=%s | actor_id=%s",
                         live_chat_identifier,
                         thread_id,
-                        actor_id
+                        actor_id,
+                        thread_id,
+                        actor_id,
                     )
 
                 return result_text
     except Exception as e:
+        logger.error(
+            "GATEWAY EXCEPTION | tool=%s | thread_id=%s | actor_id=%s | error=%s",
+            tool_name,
+            thread_id,
+            actor_id,
+            type(e).__name__,
+        )
         return f"ERROR: Gateway call failed: {str(e)}"
+
 
 # Export tools for graph binding
 AGENT_TOOLS = [query_department_database, query_knowledge_base, crm_live_chat_tools]

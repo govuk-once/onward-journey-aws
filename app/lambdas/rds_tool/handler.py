@@ -67,14 +67,24 @@ def lambda_handler(event, context):
         event (dict): Tool arguments forwarded by the AgentCore MCP Gateway:
             - query (str): The natural language query to search for.
             - kb_identifier (str, optional): Department KB slug (required for KB searches).
+            - thread_id (str, optional): Conversation thread identifier used for tracing.
+            - actor_id (str, optional): Authenticated user/branch identifier for audit tracing.
         context (LambdaContext): AWS Lambda context containing `bedrockAgentCoreToolName`.
+
     Returns:
         list/dict: The raw search results (list of dicts) or an error dictionary.
             AgentCore Gateway will handle the JSON-RPC serialization.
     """
+    thread_id = event.get("thread_id")
+    actor_id = event.get("actor_id")
 
     audit_json = create_audit_json(event, scrub_fields=SENSITIVE_AUDIT_FIELDS)
-    logger.info("📥 GATEWAY EVENT: %s", audit_json)
+    logger.info(
+        "📥 GATEWAY EVENT: %s | thread_id=%s | actor_id=%s",
+        audit_json,
+        thread_id,
+        actor_id,
+    )
 
     # 1. Extract the Tool Name from the Gateway Context
     custom_context = {}
@@ -85,7 +95,12 @@ def lambda_handler(event, context):
 
     # Clean the prefix
     method = full_method.split("___")[-1] if "___" in full_method else full_method
-    logger.info(f"🔍 RESOLVED METHOD: {method}")
+    logger.info(
+        "🔍 RESOLVED METHOD: %s | thread_id=%s | actor_id=%s",
+        method,
+        thread_id,
+        actor_id,
+    )
 
     # 2. Extract arguments
     query = event.get("query", "No query provided")
@@ -110,7 +125,12 @@ def lambda_handler(event, context):
         if "query_knowledge_base" in method:
             # KB Search: Filter by the specific department KB identifier
             if not kb_identifier:
-                logger.error(f"❌ [ERROR] kb_identifier is required for {method}")
+                logger.error(
+                    "❌ [ERROR] kb_identifier is required for %s | thread_id=%s | actor_id=%s",
+                    method,
+                    thread_id,
+                    actor_id,
+                )
                 return {"error": "kb_identifier is required"}
 
             results = conn.run(

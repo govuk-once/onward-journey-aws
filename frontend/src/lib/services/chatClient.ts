@@ -236,13 +236,19 @@ export class ChatClient {
                 break;
             }
 
-            case "typing":
+            case "typing": {
                 this.resetHumanIdleTimer();
+                const rawIndicator = frame.metadata?.typing_indicator;
+                const normalisedIndicator =
+                    typeof rawIndicator === "string"
+                        ? rawIndicator.trim().toLowerCase()
+                        : null;
                 this.handlers.onTyping?.({
                     agentName: frame.metadata?.agent_name,
-                    typingIndicator: frame.metadata?.typing_indicator,
+                    typingIndicator: normalisedIndicator,
                 });
-                break;
+            break;
+        }
 
             case "error":
                 this.isAiGenerating = false;

@@ -160,11 +160,12 @@
           responderName = agentName || "Adviser";
           clearTypingTimer();
 
-          // Hide if Storm explicitly sends a stop/null indicator; otherwise show with a safety timeout
+          // Hide if Storm explicitly sends a stop/null/empty indicator; otherwise show with a safety timeout
+          const normalisedTypingIndicator = String(typingIndicator ?? "").trim().toLowerCase();
           const isTyping =
-            typingIndicator !== null &&
-            typingIndicator !== "stopped" &&
-            typingIndicator !== "false";
+            normalisedTypingIndicator !== "" &&
+            normalisedTypingIndicator !== "stopped" &&
+            normalisedTypingIndicator !== "false";
           showTypingIndicator = isTyping;
 
           if (isTyping) {

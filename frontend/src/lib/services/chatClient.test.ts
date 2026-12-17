@@ -442,18 +442,34 @@ describe("ChatClient", () => {
             expect(handlers.onAiResponse).not.toHaveBeenCalled();
         });
 
-        it("forwards typing indicator frames", () => {
+        it("normalises typing indicator frames to lowercase (or null when omitted)", () => {
             client.sendMessage("hello", THREAD_ID);
             const ws = MockWebSocket.instances[0];
 
             ws.emitMessage({
                 type: "typing",
-                metadata: { agent_name: "Dave", typing_indicator: "typing" },
+                metadata: { agent_name: "Dave", typing_indicator: "Started" },
+            });
+            ws.emitMessage({
+                type: "typing",
+                metadata: { agent_name: "Dave", typing_indicator: "  Stopped  " },
+            });
+            ws.emitMessage({
+                type: "typing",
+                metadata: { agent_name: "Dave" },
             });
 
-            expect(handlers.onTyping).toHaveBeenCalledWith({
+            expect(handlers.onTyping).toHaveBeenNthCalledWith(1, {
                 agentName: "Dave",
-                typingIndicator: "typing",
+                typingIndicator: "started",
+            });
+            expect(handlers.onTyping).toHaveBeenNthCalledWith(2, {
+                agentName: "Dave",
+                typingIndicator: "stopped",
+            });
+            expect(handlers.onTyping).toHaveBeenNthCalledWith(3, {
+                agentName: "Dave",
+                typingIndicator: null,
             });
         });
 

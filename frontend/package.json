@@ -40,7 +40,7 @@
   },
   "license": "MIT",
   "engines": {
-    "node": ">= 26",
+    "node": ">= 26.15.1",
     "npm": "^11.6.2"
   },
   "dependencies": {

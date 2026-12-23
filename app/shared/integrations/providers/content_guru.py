@@ -6,6 +6,7 @@ import random
 import time
 from typing import Any, Dict, Optional
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from integrations.base import BaseCrmProvider
@@ -17,9 +18,10 @@ MAX_ORIGINATION_NAME_LENGTH = 64
 MAX_SUBJECT_LENGTH = 64
 MAX_ADDITIONAL_DATA_LENGTH = 1024
 
-DEFAULT_TIMEOUT_SECONDS = 10
-DEFAULT_MAX_RETRIES = 3
+DEFAULT_TIMEOUT_SECONDS = 5
+DEFAULT_MAX_RETRIES = 2
 DEFAULT_BASE_BACKOFF_SECONDS = 0.5
+DEFAULT_MAX_BACKOFF_SECONDS = 3.0
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
@@ -41,11 +43,13 @@ class ContentGuruProvider(BaseCrmProvider):
         timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
         max_retries: int = DEFAULT_MAX_RETRIES,
         base_backoff_seconds: float = DEFAULT_BASE_BACKOFF_SECONDS,
+        max_backoff_seconds: float = DEFAULT_MAX_BACKOFF_SECONDS,
     ):
         super().__init__(identifier, config)
         self.timeout_seconds = timeout_seconds
         self.max_retries = max_retries
         self.base_backoff_seconds = base_backoff_seconds
+        self.max_backoff_seconds = max_backoff_seconds
 
         self.queue_id: str = config.get("queue_id") or config.get("queue_name") or ""
         self.account_id: str = self._require_cred("account_id")
@@ -91,7 +95,7 @@ class ContentGuruProvider(BaseCrmProvider):
         path: str,
         payload: Optional[Dict[str, Any]] = None,
     ) -> tuple[int, Dict[str, Any]]:
-        """Execute an HTTP request against Storm with exponential backoff for 429/5XX."""
+        """Execute an HTTP request against Storm with capped exponential backoff for 429/5XX."""
         url = f"{self.base_url}{path}"
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         headers = self._build_headers()
@@ -104,9 +108,9 @@ class ContentGuruProvider(BaseCrmProvider):
                 headers=headers,
             )
             try:
-                with urllib.request.urlopen(
+                with urllib.request.urlopen(  # nosec B310
                     req, timeout=self.timeout_seconds
-                ) as resp:  # nosec B310
+                ) as resp:
                     status_code = resp.getcode()
                     raw_body = resp.read().decode("utf-8")
                     return status_code, self._parse_json_or_empty(raw_body)
@@ -121,7 +125,7 @@ class ContentGuruProvider(BaseCrmProvider):
                     logger.warning(
                         "Storm API %s %s returned HTTP %s (attempt %s/%s). Retrying in %.2fs.",
                         method,
-                        path,
+                        url,
                         status_code,
                         attempt + 1,
                         self.max_retries,
@@ -143,7 +147,7 @@ class ContentGuruProvider(BaseCrmProvider):
                     logger.warning(
                         "Storm API %s %s network error (%s, attempt %s/%s). Retrying in %.2fs.",
                         method,
-                        path,
+                        url,
                         exc.reason,
                         attempt + 1,
                         self.max_retries,
@@ -152,21 +156,22 @@ class ContentGuruProvider(BaseCrmProvider):
                     time.sleep(delay)
                     continue
                 raise StormApiError(
-                    f"Storm API {method} {path} network error: {exc.reason}"
+                    f"Storm API {method} {url} network error: {exc.reason}"
                 ) from exc
 
-        raise StormApiError(f"Storm API {method} {path} exhausted retries")
+        raise StormApiError(f"Storm API {method} {url} exhausted retries")
 
     def _compute_backoff(
         self, attempt: int, retry_after: Optional[str] = None
     ) -> float:
         if retry_after:
             try:
-                return max(0.0, float(retry_after))
+                return min(max(0.0, float(retry_after)), self.max_backoff_seconds)
             except ValueError:
                 pass
         jitter = random.uniform(0, 0.25)
-        return (self.base_backoff_seconds * (2**attempt)) + jitter
+        delay = (self.base_backoff_seconds * (2**attempt)) + jitter
+        return min(delay, self.max_backoff_seconds)
 
     @staticmethod
     def _truncate(value: Optional[str], max_len: int) -> Optional[str]:
@@ -294,8 +299,9 @@ class ContentGuruProvider(BaseCrmProvider):
             "messageParts": [{"type": "Text", "text": message}],
         }
 
+        encoded_chat_id = urllib.parse.quote(str(crm_chat_id), safe="")
         status_code, body = self._request(
-            "POST", f"/api/v1/chats/{crm_chat_id}/messages", payload=payload
+            "POST", f"/api/v1/chats/{encoded_chat_id}/messages", payload=payload
         )
         if status_code == 404:
             raise StormApiError(
@@ -314,7 +320,8 @@ class ContentGuruProvider(BaseCrmProvider):
         if not crm_chat_id:
             raise ValueError("Missing 'crm_chat_id' required to end chat")
 
-        status_code, _ = self._request("DELETE", f"/api/v1/chats/{crm_chat_id}")
+        encoded_chat_id = urllib.parse.quote(str(crm_chat_id), safe="")
+        status_code, _ = self._request("DELETE", f"/api/v1/chats/{encoded_chat_id}")
         if status_code == 404:
             logger.info("Storm chat '%s' already ended or not found (404)", crm_chat_id)
             return {"status": "not_found", "crm_chat_id": crm_chat_id}

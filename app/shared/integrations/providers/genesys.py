@@ -1,12 +1,13 @@
-import time
-import uuid
-import requests
 import json
 import logging
 import os
-from typing import Dict, Any, List, Optional
-from utils.genesys_parser import parse_genesys_blocks
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+
+import requests
 from integrations.base import BaseCrmProvider
+from utils.genesys_parser import parse_genesys_blocks
 
 logger = logging.getLogger()
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
@@ -25,7 +26,7 @@ class GenesysProvider(BaseCrmProvider):
         if self._token and time.time() < (self._token_expiry - 60):
             return self._token
 
-        logger.info(f"🔐 Refreshing Genesys OAuth Token for {self.identifier}...")
+        logger.info("🔐 Refreshing Genesys OAuth Token for %s...", self.identifier)
         auth_url = self.get_auth_url()
         resp = requests.post(
             auth_url,
@@ -167,7 +168,7 @@ class GenesysProvider(BaseCrmProvider):
 
         return f"Live chat is AVAILABLE. Estimated wait: {wait_str}."
 
-    def generate_handoff_signal(self, event: Dict[str, Any]) -> Dict[str, Any]:
+    def initiate_chat(self, event: Dict[str, Any]) -> Dict[str, Any]:
         """
         Prepares the connection parameters for the Genesys Web Messenger WebSocket.
         Returns a SIGNAL payload consumed by the Svelte frontend.
@@ -219,3 +220,8 @@ class GenesysProvider(BaseCrmProvider):
                 }
             ]
         }
+
+    def forward_user_message(self, event: Dict[str, Any]) -> Dict[str, Any]:
+        raise NotImplementedError(
+            "GenesysProvider does not implement forward_user_message"
+        )

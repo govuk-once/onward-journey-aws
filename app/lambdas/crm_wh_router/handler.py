@@ -51,12 +51,29 @@ def _response(status_code: int, payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _normalise_storm_chat_id(raw_chat_id: Any) -> Optional[str]:
+    """Strip Storm's '<numeric_prefix>.' from inbound webhook interaction IDs."""
+    if not isinstance(raw_chat_id, str):
+        return None
+    chat_id = raw_chat_id.strip()
+    if not chat_id:
+        return None
+    if "." in chat_id:
+        prefix, suffix = chat_id.split(".", 1)
+        if prefix.isdigit() and suffix:
+            return suffix
+    return chat_id
+
+
 def _parse_storm_payload(payload: Any) -> Tuple[Optional[str], str, Dict[str, Any]]:
     """Unwraps Content Guru Storm envelopes and extracts the interaction ID and event type.
 
     Storm webhook payloads use inconsistent schemas across event types:
     - 'Message' events store the chat interaction ID at Body.ConversationId
     - 'Status' / 'InteractionStatus' and 'Typing' events store the chat interaction ID at Body.To.Id
+
+    Storm also prepends a '<numeric_prefix>.' to inbound webhook interaction IDs,
+    which is stripped so lookups match the bare chatId stored in DynamoDB.
 
     Returns:
         A tuple of (crm_chat_id, event_type, event_body).
@@ -74,7 +91,8 @@ def _parse_storm_payload(payload: Any) -> Tuple[Optional[str], str, Dict[str, An
     event_body = body_candidate if isinstance(body_candidate, dict) else {}
     to_obj = event_body.get("To")
     to_id = to_obj.get("Id") if isinstance(to_obj, dict) else None
-    crm_chat_id = event_body.get("ConversationId") or to_id
+    raw_chat_id = event_body.get("ConversationId") or to_id
+    crm_chat_id = _normalise_storm_chat_id(raw_chat_id)
 
     return crm_chat_id, str(event_type), event_body
 

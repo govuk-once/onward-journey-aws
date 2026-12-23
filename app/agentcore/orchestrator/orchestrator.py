@@ -11,7 +11,7 @@ import os
 import socket
 import asyncio
 import logging
-from typing import Annotated, TypedDict
+from typing import Annotated, Optional, TypedDict
 import boto3
 from botocore.exceptions import ClientError
 from botocore.config import Config
@@ -51,13 +51,29 @@ logger.setLevel(log_level)
 for handler in logger.handlers:
     handler.setLevel(log_level)
 
-def check_connection(host, port):
+
+def check_connection(
+    host: Optional[str],
+    port: int,
+    thread_id: Optional[str] = None,
+    actor_id: Optional[str] = None,
+):
     """Utility to verify VPC endpoint connectivity."""
     try:
         socket.create_connection((host, port), timeout=2)
-        logger.info("✅ Connection to %s successful", host)
+        logger.info(
+            "✅ Connection to %s successful | thread_id=%s | actor_id=%s",
+            host,
+            thread_id,
+            actor_id,
+        )
     except Exception:
-        logger.error("❌ Connection to %s failed", host)
+        logger.error(
+            "❌ Connection to %s failed | thread_id=%s | actor_id=%s",
+            host,
+            thread_id,
+            actor_id,
+        )
 
 
 class State(TypedDict):
@@ -83,6 +99,7 @@ async def chatbot(state: State, config: RunnableConfig):
 
     # Return the fully accumulated message to sync the conversation state
     return {"messages": [full_response]}
+
 
 # Initialise AgentCore Memory (The "Checkpointer")
 checkpointer = AgentCoreMemorySaver(
@@ -111,6 +128,7 @@ workflow.add_edge("execute_tools", "chatbot")
 graph_app = workflow.compile(checkpointer=checkpointer)
 # --------------------------
 
+
 @app.entrypoint
 async def orchestrator_entrypoint(event):
     """
@@ -127,22 +145,34 @@ async def orchestrator_entrypoint(event):
     """
     has_body = bool(event.get("body"))
     event_keys = list(event.keys())
-    logger.info("Received event | Has body=%s | Event keys=%s", has_body, event_keys)
 
-    # Parse input from frontend
+    # Parse input from frontend up front so trace IDs are available for all log lines
     if isinstance(event.get("body"), str):
         body = json.loads(event["body"])
     else:
         body = event
 
-    user_input = body.get("message")
-    if not user_input:
-        yield json.dumps({"error": "No 'message' found in request payload"})
-        return
-
-    # For LangGraph state persistence.
+    # For LangGraph state persistence & CloudWatch session auditing
     thread_id = body.get("thread_id")
     actor_id = body.get("actor_id")
+
+    logger.info(
+        "Received event | Has body=%s | Event keys=%s | thread_id=%s | actor_id=%s",
+        has_body,
+        event_keys,
+        thread_id,
+        actor_id,
+    )
+
+    user_input = body.get("message")
+    if not user_input:
+        logger.warning(
+            "Rejected request: missing 'message' in payload | thread_id=%s | actor_id=%s",
+            thread_id,
+            actor_id,
+        )
+        yield json.dumps({"error": "No 'message' found in request payload"})
+        return
 
     # Instantiate LLM once per request to guarantee fresh IAM/STS credentials
     llm = ChatBedrockConverse(
@@ -167,7 +197,7 @@ async def orchestrator_entrypoint(event):
     domain_name = body.get("domain_name")
     stage = body.get("stage")
 
-   # Initialize the API Gateway Management client for WebSocket pushes
+    # Initialize the API Gateway Management client for WebSocket pushes
     apigw_client = None
     if connection_id and domain_name and stage:
         endpoint_url = f"https://{domain_name}/{stage}"
@@ -180,23 +210,27 @@ async def orchestrator_entrypoint(event):
         )
 
         apigw_client = boto3.client(
-            'apigatewaymanagementapi',
+            "apigatewaymanagementapi",
             endpoint_url=endpoint_url,
             region_name=AWS_REGION,
             config=boto_config
         )
 
     # Network Checks
-    check_connection(AGENT_RUNTIME_URL, 443)
-    check_connection(BEDROCK_RUNTIME_URL, 443)
-    check_connection(SECRETS_ENDPOINT_URL, 443)
+    check_connection(AGENT_RUNTIME_URL, 443, thread_id=thread_id, actor_id=actor_id)
+    check_connection(BEDROCK_RUNTIME_URL, 443, thread_id=thread_id, actor_id=actor_id)
+    check_connection(SECRETS_ENDPOINT_URL, 443, thread_id=thread_id, actor_id=actor_id)
 
     # Fast fail if the physical gateway VPCE is unreachable
     if GATEWAY_ENDPOINT_URL:
         vpce_host = GATEWAY_ENDPOINT_URL.replace("https://", "").split("/")[0]
-        check_connection(vpce_host, 443)
+        check_connection(vpce_host, 443, thread_id=thread_id, actor_id=actor_id)
 
-    logger.info("Connecting to Bedrock AgentCore...")
+    logger.info(
+        "Connecting to Bedrock AgentCore... | thread_id=%s | actor_id=%s",
+        thread_id,
+        actor_id,
+    )
 
     initial_input = {
         "messages": [
@@ -205,8 +239,16 @@ async def orchestrator_entrypoint(event):
         ]
     }
 
-    logger.info("Executing LangGraph workflow natively...")
-    logger.info("⚡ Starting streaming execution...")
+    logger.info(
+        "Executing LangGraph workflow natively... | thread_id=%s | actor_id=%s",
+        thread_id,
+        actor_id,
+    )
+    logger.info(
+        "⚡ Starting streaming execution... | thread_id=%s | actor_id=%s",
+        thread_id,
+        actor_id,
+    )
 
     logged_tool_ids = set()
     final_response_text = ""
@@ -218,13 +260,30 @@ async def orchestrator_entrypoint(event):
             client.post_to_connection(ConnectionId=conn_id, Data=data)
             return True
         except ClientError as e:
-            if e.response.get('Error', {}).get('Code') == 'GoneException':
-                logger.warning("Client %s disconnected (GoneException).", conn_id)
+            if e.response.get("Error", {}).get("Code") == "GoneException":
+                logger.warning(
+                    "Client %s disconnected (GoneException) | thread_id=%s | actor_id=%s",
+                    conn_id,
+                    thread_id,
+                    actor_id,
+                )
                 return False
-            logger.error("Boto3 ClientError pushing to WebSocket: %s", str(e), exc_info=True)
+            logger.error(
+                "Boto3 ClientError pushing to WebSocket | thread_id=%s | actor_id=%s | error=%s",
+                thread_id,
+                actor_id,
+                str(e),
+                exc_info=True,
+            )
             return True
         except Exception as e:
-            logger.error("Error pushing to WebSocket: %s", str(e), exc_info=True)
+            logger.error(
+                "Error pushing to WebSocket | thread_id=%s | actor_id=%s | error=%s",
+                thread_id,
+                actor_id,
+                str(e),
+                exc_info=True,
+            )
             return True
 
     ws_queue = asyncio.Queue()
@@ -261,36 +320,49 @@ async def orchestrator_entrypoint(event):
         async for chunk, metadata in graph_app.astream(
             initial_input, config, stream_mode="messages"
         ):
-            #  Abort Bedrock generation if client dropped
+            # Abort Bedrock generation if client dropped
             if client_disconnected.is_set():
-                logger.info("Aborting Bedrock stream early due to closed WebSocket.")
+                logger.info(
+                    "Aborting Bedrock stream early due to closed WebSocket | thread_id=%s | actor_id=%s",
+                    thread_id,
+                    actor_id,
+                )
                 break
 
-            node = metadata.get('langgraph_node', 'unknown')
-            msg_id = getattr(chunk, 'id', None)
+            node = metadata.get("langgraph_node", "unknown")
+            msg_id = getattr(chunk, "id", None)
 
             has_content = bool(chunk.content)
-            has_tool_chunks = hasattr(chunk, 'tool_call_chunks') and len(chunk.tool_call_chunks) > 0
+            has_tool_chunks = hasattr(chunk, "tool_call_chunks") and len(chunk.tool_call_chunks) > 0
             is_tool_result = isinstance(chunk, ToolMessage)
 
             # --- LOG TOOL CALLS ---
             # Log tool calls/results - only print once per ID
             if msg_id and msg_id not in logged_tool_ids:
                 if has_tool_chunks:
-                    logger.info("🛠️ TOOL CALL: %s", chunk.tool_call_chunks[0].get('name'))
+                    logger.info(
+                        "🛠️ TOOL CALL: %s | thread_id=%s | actor_id=%s",
+                        chunk.tool_call_chunks[0].get("name"),
+                        thread_id,
+                        actor_id,
+                    )
                     logged_tool_ids.add(msg_id)
                 elif is_tool_result:
-                    tool_name = getattr(chunk, 'name', 'unknown')
+                    tool_name = getattr(chunk, "name", "unknown")
                     result_str = str(chunk.content)
                     logger.info(
-                        "📥 TOOL RESULT: tool=%s | length=%d",
+                        "📥 TOOL RESULT: tool=%s | length=%d | thread_id=%s | actor_id=%s",
                         tool_name,
                         len(result_str),
+                        thread_id,
+                        actor_id,
                     )
                     logger.debug(
-                        "📥 TOOL RESULT preview: tool=%s | content=%s...",
+                        "📥 TOOL RESULT preview: tool=%s | content=%s... | thread_id=%s | actor_id=%s",
                         tool_name,
                         result_str[:200],
+                        thread_id,
+                        actor_id,
                     )
                     logged_tool_ids.add(msg_id)
 
@@ -310,24 +382,45 @@ async def orchestrator_entrypoint(event):
                         chunk_frame = json.dumps({"type": "chunk", "text": token})
                         if apigw_client and connection_id:
                             # Instantly buffer into the queue (non-blocking)
-                            ws_queue.put_nowait(chunk_frame.encode('utf-8'))
+                            ws_queue.put_nowait(chunk_frame.encode("utf-8"))
                         else:
                             yield chunk_frame  # Console fallback
 
         # Log response text without fully dumping it at INFO level
         if final_response_text:
-            clean_log_text = final_response_text.strip().replace('\n', ' ')
-            logger.info("🤖 FINAL AI RESPONSE length=%d", len(clean_log_text))
-            logger.debug("🤖 FINAL AI RESPONSE text=%s", clean_log_text)
+            clean_log_text = final_response_text.strip().replace("\n", " ")
+            logger.info(
+                "🤖 FINAL AI RESPONSE length=%d | thread_id=%s | actor_id=%s",
+                len(clean_log_text),
+                thread_id,
+                actor_id,
+            )
+            logger.debug(
+                "🤖 FINAL AI RESPONSE text=%s | thread_id=%s | actor_id=%s",
+                clean_log_text,
+                thread_id,
+                actor_id,
+            )
 
-        logger.info("Execution finished successfully")
-
+        logger.info(
+            "Execution finished successfully | thread_id=%s | actor_id=%s",
+            thread_id,
+            actor_id,
+        )
+    except Exception as e:
+        logger.error(
+            "Orchestrator execution failed | thread_id=%s | actor_id=%s | error=%s",
+            thread_id,
+            actor_id,
+            type(e).__name__,
+        )
+        raise
     finally:
         # --- Cleanly Teardown Worker Queue Even On Exception ---
         if apigw_client and connection_id and consumer_task:
             if not client_disconnected.is_set():
                 done_frame = json.dumps({"type": "done"})
-                ws_queue.put_nowait(done_frame.encode('utf-8'))
+                ws_queue.put_nowait(done_frame.encode("utf-8"))
 
             # Tell the consumer to shut down
             ws_queue.put_nowait(None)

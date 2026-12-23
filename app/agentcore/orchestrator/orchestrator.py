@@ -6,6 +6,7 @@ Assistant. It implements a StateGraph (via LangGraph) to manage multi-turn
 conversations, persists state using Amazon Bedrock AgentCore, and
 coordinates tool execution through a VPC-signed MCP Gateway.
 """
+
 import json
 import os
 import socket
@@ -51,6 +52,7 @@ logger.setLevel(log_level)
 for handler in logger.handlers:
     handler.setLevel(log_level)
 
+
 def check_connection(host, port):
     """Utility to verify VPC endpoint connectivity."""
     try:
@@ -62,6 +64,7 @@ def check_connection(host, port):
 
 class State(TypedDict):
     """LangGraph state schema."""
+
     messages: Annotated[list, add_messages]
 
 
@@ -84,6 +87,7 @@ async def chatbot(state: State, config: RunnableConfig):
     # Return the fully accumulated message to sync the conversation state
     return {"messages": [full_response]}
 
+
 # Initialise AgentCore Memory (The "Checkpointer")
 checkpointer = AgentCoreMemorySaver(
     memory_id=MEMORY_ID,
@@ -102,7 +106,9 @@ workflow.add_node("execute_tools", ToolNode(AGENT_TOOLS))
 workflow.add_edge(START, "chatbot")
 
 # 3. The LLM Decision Point
-workflow.add_conditional_edges("chatbot", tools_condition, {"tools": "execute_tools", "__end__": END})
+workflow.add_conditional_edges(
+    "chatbot", tools_condition, {"tools": "execute_tools", "__end__": END}
+)
 
 # 4. The Return Loop
 # Every tool result must return to the chatbot to sync conversation state.
@@ -110,6 +116,7 @@ workflow.add_edge("execute_tools", "chatbot")
 
 graph_app = workflow.compile(checkpointer=checkpointer)
 # --------------------------
+
 
 @app.entrypoint
 async def orchestrator_entrypoint(event):
@@ -158,7 +165,7 @@ async def orchestrator_entrypoint(event):
         "configurable": {
             "thread_id": thread_id,
             "actor_id": actor_id,
-            "llm_with_tools": llm_with_tools
+            "llm_with_tools": llm_with_tools,
         }
     }
 
@@ -167,23 +174,21 @@ async def orchestrator_entrypoint(event):
     domain_name = body.get("domain_name")
     stage = body.get("stage")
 
-   # Initialize the API Gateway Management client for WebSocket pushes
+    # Initialize the API Gateway Management client for WebSocket pushes
     apigw_client = None
     if connection_id and domain_name and stage:
         endpoint_url = f"https://{domain_name}/{stage}"
 
         # Widen the connection pool to 100 to allow concurrent token threads
         boto_config = Config(
-            connect_timeout=2,
-            read_timeout=2,
-            max_pool_connections=100
+            connect_timeout=2, read_timeout=2, max_pool_connections=100
         )
 
         apigw_client = boto3.client(
-            'apigatewaymanagementapi',
+            "apigatewaymanagementapi",
             endpoint_url=endpoint_url,
             region_name=AWS_REGION,
-            config=boto_config
+            config=boto_config,
         )
 
     # Network Checks
@@ -199,10 +204,7 @@ async def orchestrator_entrypoint(event):
     logger.info("Connecting to Bedrock AgentCore...")
 
     initial_input = {
-        "messages": [
-            SystemMessage(content=SYSTEM_PROMPT),
-            ("user", str(user_input))
-        ]
+        "messages": [SystemMessage(content=SYSTEM_PROMPT), ("user", str(user_input))]
     }
 
     logger.info("Executing LangGraph workflow natively...")
@@ -218,10 +220,12 @@ async def orchestrator_entrypoint(event):
             client.post_to_connection(ConnectionId=conn_id, Data=data)
             return True
         except ClientError as e:
-            if e.response.get('Error', {}).get('Code') == 'GoneException':
+            if e.response.get("Error", {}).get("Code") == "GoneException":
                 logger.warning("Client %s disconnected (GoneException).", conn_id)
                 return False
-            logger.error("Boto3 ClientError pushing to WebSocket: %s", str(e), exc_info=True)
+            logger.error(
+                "Boto3 ClientError pushing to WebSocket: %s", str(e), exc_info=True
+            )
             return True
         except Exception as e:
             logger.error("Error pushing to WebSocket: %s", str(e), exc_info=True)
@@ -244,7 +248,9 @@ async def orchestrator_entrypoint(event):
                 continue
 
             # Post sequentially to guarantee order
-            success = await asyncio.to_thread(_post_to_connection_sync, apigw_client, connection_id, data)
+            success = await asyncio.to_thread(
+                _post_to_connection_sync, apigw_client, connection_id, data
+            )
             ws_queue.task_done()
 
             # If GoneException, flag as dead and signal the main Bedrock loop
@@ -266,32 +272,50 @@ async def orchestrator_entrypoint(event):
                 logger.info("Aborting Bedrock stream early due to closed WebSocket.")
                 break
 
-            node = metadata.get('langgraph_node', 'unknown')
-            msg_id = getattr(chunk, 'id', None)
+            node = metadata.get("langgraph_node", "unknown")
+            msg_id = getattr(chunk, "id", None)
 
             has_content = bool(chunk.content)
-            has_tool_chunks = hasattr(chunk, 'tool_call_chunks') and len(chunk.tool_call_chunks) > 0
+            has_tool_chunks = (
+                hasattr(chunk, "tool_call_chunks") and len(chunk.tool_call_chunks) > 0
+            )
             is_tool_result = isinstance(chunk, ToolMessage)
 
             # --- LOG TOOL CALLS ---
             # Log tool calls/results - only print once per ID
             if msg_id and msg_id not in logged_tool_ids:
                 if has_tool_chunks:
-                    logger.info("🛠️ TOOL CALL: %s", chunk.tool_call_chunks[0].get('name'))
+                    logger.info(
+                        "🛠️ TOOL CALL: %s", chunk.tool_call_chunks[0].get("name")
+                    )
                     logged_tool_ids.add(msg_id)
                 elif is_tool_result:
-                    tool_name = getattr(chunk, 'name', 'unknown')
+                    tool_name = getattr(chunk, "name", "unknown")
                     result_str = str(chunk.content)
-                    logger.info(
-                        "📥 TOOL RESULT: tool=%s | length=%d",
-                        tool_name,
-                        len(result_str),
-                    )
-                    logger.debug(
-                        "📥 TOOL RESULT preview: tool=%s | content=%s...",
-                        tool_name,
-                        result_str[:200],
-                    )
+
+                    # crm_tool only returns status/routing metadata (no user PII; user text is input-only), so log it and errors at INFO.
+                    # Other tools log length only to avoid flooding CloudWatch with large KB payloads.
+                    if (
+                        tool_name == "crm_live_chat_tools"
+                        or result_str.startswith("ERROR")
+                        or '"error"' in result_str
+                    ):
+                        logger.info(
+                            "📥 TOOL RESULT: tool=%s | content=%s",
+                            tool_name,
+                            result_str[:500],
+                        )
+                    else:
+                        logger.info(
+                            "📥 TOOL RESULT: tool=%s | length=%d",
+                            tool_name,
+                            len(result_str),
+                        )
+                        logger.debug(
+                            "📥 TOOL RESULT preview: tool=%s | content=%s...",
+                            tool_name,
+                            result_str[:200],
+                        )
                     logged_tool_ids.add(msg_id)
 
             # --- WEBSOCKET TEXT PUSH LOGIC & ACCUMULATION ---
@@ -310,13 +334,13 @@ async def orchestrator_entrypoint(event):
                         chunk_frame = json.dumps({"type": "chunk", "text": token})
                         if apigw_client and connection_id:
                             # Instantly buffer into the queue (non-blocking)
-                            ws_queue.put_nowait(chunk_frame.encode('utf-8'))
+                            ws_queue.put_nowait(chunk_frame.encode("utf-8"))
                         else:
                             yield chunk_frame  # Console fallback
 
         # Log response text without fully dumping it at INFO level
         if final_response_text:
-            clean_log_text = final_response_text.strip().replace('\n', ' ')
+            clean_log_text = final_response_text.strip().replace("\n", " ")
             logger.info("🤖 FINAL AI RESPONSE length=%d", len(clean_log_text))
             logger.debug("🤖 FINAL AI RESPONSE text=%s", clean_log_text)
 
@@ -327,7 +351,7 @@ async def orchestrator_entrypoint(event):
         if apigw_client and connection_id and consumer_task:
             if not client_disconnected.is_set():
                 done_frame = json.dumps({"type": "done"})
-                ws_queue.put_nowait(done_frame.encode('utf-8'))
+                ws_queue.put_nowait(done_frame.encode("utf-8"))
 
             # Tell the consumer to shut down
             ws_queue.put_nowait(None)

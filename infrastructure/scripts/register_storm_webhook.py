@@ -198,7 +198,7 @@ def put_secret_json(
 def extract_storm_credentials(secret_data: dict[str, Any]) -> dict[str, str]:
     """Validate and extract required Storm API credentials and HTTPS base URL."""
     creds: dict[str, str] = {}
-    for key in ("api_key", "api_secret"):
+    for key in ("account_id", "api_key", "api_secret"):
         val = secret_data.get(key)
         if not isinstance(val, str) or not val.strip() or " " in val.strip():
             raise ValueError(
@@ -354,7 +354,7 @@ def call_storm_webhook_api(
         "Accept": "application/json",
         "apiKey": storm_creds["api_key"],
         "apiSecret": storm_creds["api_secret"],
-        "User-Agent": "GovAccount1",
+        "User-Agent": storm_creds["account_id"],
     }
     data: bytes | None = None
     if payload is not None:

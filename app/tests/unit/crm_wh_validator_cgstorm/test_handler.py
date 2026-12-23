@@ -15,7 +15,7 @@ os.environ.setdefault(
 )
 os.environ.setdefault("ROUTER_FUNCTION_NAME", "crm-wh-router-test")
 os.environ.setdefault(
-    "AWS_ENDPOINT_URL_SECRETSMANAGER", "https://secretsmanager.eu-west-2.amazonaws.com"
+    "AWS_ENDPOINT_URL_SECRETS_MANAGER", "https://secretsmanager.eu-west-2.amazonaws.com"
 )
 
 import lambdas.crm_wh_validator_cgstorm.handler as validator
@@ -102,7 +102,7 @@ class FakeRouterLambda:
 @pytest.fixture(autouse=True)
 def override_secrets_endpoint_url(monkeypatch):
     monkeypatch.setenv(
-        "AWS_ENDPOINT_URL_SECRETSMANAGER",
+        "AWS_ENDPOINT_URL_SECRETS_MANAGER",
         "https://secretsmanager.eu-west-2.amazonaws.com",
     )
 

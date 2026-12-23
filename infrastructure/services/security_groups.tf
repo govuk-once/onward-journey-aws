@@ -345,6 +345,15 @@ resource "aws_vpc_security_group_ingress_rule" "allow_crm_tool_to_secrets_manage
   referenced_security_group_id = aws_security_group.crm_tool_sg.id
 }
 
+resource "aws_vpc_security_group_ingress_rule" "allow_crm_tool_to_vpc_endpoints" {
+  description                  = "Allow CRM Tool to reach Parameter Store via shared VPC endpoints SG"
+  from_port                    = 443
+  to_port                      = 443
+  ip_protocol                  = "tcp"
+  security_group_id            = aws_security_group.vpc_endpoints.id
+  referenced_security_group_id = aws_security_group.crm_tool_sg.id
+}
+
 resource "aws_vpc_security_group_ingress_rule" "allow_crm_wh_validator_cgstorm_to_secrets_manager" {
   description                  = "Allow Storm webhook validator to reach SecretsManager endpoint"
   from_port                    = 443
@@ -490,6 +499,15 @@ resource "aws_vpc_security_group_egress_rule" "allow_crm_tool_to_secrets_manager
   description                  = "Allow outbound traffic from CRM Tool to Secrets Manager"
   security_group_id            = aws_security_group.crm_tool_sg.id
   referenced_security_group_id = aws_security_group.secrets_manager.id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "allow_crm_tool_to_vpc_endpoints" {
+  description                  = "Allow outbound HTTPS traffic from CRM Tool to shared VPC endpoints SG (Parameter Store)"
+  security_group_id            = aws_security_group.crm_tool_sg.id
+  referenced_security_group_id = aws_security_group.vpc_endpoints.id
   ip_protocol                  = "tcp"
   from_port                    = 443
   to_port                      = 443
